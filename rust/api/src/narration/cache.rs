@@ -74,6 +74,7 @@ pub(super) fn clip_id(
 }
 #[derive(Clone)]
 pub(super) struct Limits {
+    // Zero disables the optional daily ceiling; usage is always recorded.
     pub daily_characters: u64,
     pub max_disk_bytes: u64,
     pub concurrency: usize,
@@ -479,7 +480,9 @@ impl Cache {
                 r.get(0)
             })
             .map_err(|_| Failure::unavailable())?;
-        if chars.saturating_add(characters as u64) > self.limits.daily_characters {
+        if self.limits.daily_characters != 0
+            && chars.saturating_add(characters as u64) > self.limits.daily_characters
+        {
             return Err(Failure::budget());
         }
         tx.execute(

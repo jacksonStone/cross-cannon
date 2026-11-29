@@ -140,8 +140,8 @@ impl Service {
             Limits {
                 daily_characters: setting(
                     "CROSS_CANON_NARRATION_DAILY_CHARACTERS",
-                    20000,
-                    1,
+                    0,
+                    0,
                     1_000_000,
                 )?,
                 max_disk_bytes: setting(

@@ -576,7 +576,7 @@ async fn failure_retry_budget_and_no_partial_cache() {
 }
 
 #[tokio::test]
-async fn existing_attempt_usage_does_not_cap_deduplicated_misses_and_restart_replay_is_free() {
+async fn unlimited_daily_characters_preserve_dedup_usage_and_free_restart_replay() {
     let f = Fixture::new();
     let unit_chars = catalog::resolve(&f.root, &f.library, "John:3", "web")
         .unwrap()
@@ -584,13 +584,17 @@ async fn existing_attempt_usage_does_not_cap_deduplicated_misses_and_restart_rep
         .chars()
         .count() as u64;
     let (provider, calls, _, task) = mock().await;
-    let cache = f.cache_with_characters(unit_chars);
+    let cache = f.cache_with_characters(0);
     let app = f.app(cache.clone(), provider);
     let url = plan_url(&app, &f.cookie).await;
-    // Existing deployed attempt counters remain intact, but are usage only.
+    // The old 5,000-character ceiling is already used. Both counters remain
+    // intact as telemetry, and a disabled daily ceiling must not reject a miss.
     rusqlite::Connection::open(f.root.join("cache/cache.sqlite"))
         .unwrap()
-        .execute("INSERT INTO allowance VALUES (unixepoch()/86400,10,0)", [])
+        .execute(
+            "INSERT INTO allowance VALUES (unixepoch()/86400,10,5000)",
+            [],
+        )
         .unwrap();
     let (first, concurrent) = tokio::join!(
         request(&app, "GET", &url, Some(&f.cookie), None),
@@ -604,7 +608,7 @@ async fn existing_attempt_usage_does_not_cap_deduplicated_misses_and_restart_rep
         expected
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_eq!(f.reserved_usage(), (11, unit_chars));
+    assert_eq!(f.reserved_usage(), (11, 5000 + unit_chars));
     drop(app);
     drop(cache);
     task.abort();
@@ -620,7 +624,7 @@ async fn existing_attempt_usage_does_not_cap_deduplicated_misses_and_restart_rep
         expected
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_eq!(f.reserved_usage(), (11, unit_chars));
+    assert_eq!(f.reserved_usage(), (11, 5000 + unit_chars));
 }
 
 #[tokio::test]
@@ -1302,12 +1306,12 @@ async fn actual_canary_typography_promotes_only_complete_matching_audio_and_repl
     drop(cache);
     task.abort();
     task.await.unwrap_err();
-    // With the mock server stopped and a zero-generation budget, a miss cannot
+    // With the mock server stopped and a one-character budget, a miss cannot
     // succeed or contact the provider. Only the atomically promoted WAV replays.
     let reopened = cache::Cache::open(
         f.root.join("cache"),
         cache::Limits {
-            daily_characters: 0,
+            daily_characters: 1,
             max_disk_bytes: 64 * 1024 * 1024,
             concurrency: 1,
         },
@@ -1442,7 +1446,14 @@ const INTENT_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 async fn chapter_batches_finish_without_fetching_units_and_reopen_as_one_ranged_file() {
     let f = Fixture::with_on_prayer();
     let (provider, calls, _, task) = mock().await;
-    let cache = f.cache();
+    let cache = f.cache_with_characters(0);
+    rusqlite::Connection::open(f.root.join("cache/cache.sqlite"))
+        .unwrap()
+        .execute(
+            "INSERT INTO allowance VALUES (unixepoch()/86400,13,5000)",
+            [],
+        )
+        .unwrap();
     let app = f.app(cache.clone(), provider);
     let plan = chapter_plan(&app, &f.cookie, "anf03:vi.iv.i").await;
     let count = plan["units"].as_array().unwrap().len();
@@ -1470,6 +1481,16 @@ async fn chapter_batches_finish_without_fetching_units_and_reopen_as_one_ranged_
     assert_eq!(done["state"], "complete");
     assert_eq!(done["completedUnits"], count);
     assert_eq!(calls.load(Ordering::SeqCst), count);
+    let source_characters = catalog::resolve(&f.root, &f.library, "anf03:vi.iv.i", "modernized")
+        .unwrap()
+        .units
+        .iter()
+        .map(|unit| unit.chars().count() as u64)
+        .sum::<u64>();
+    assert_eq!(
+        f.reserved_usage(),
+        (13 + count as u64, 5000 + source_characters)
+    );
     let url = done["completedChapter"]["url"].as_str().unwrap().to_owned();
     let bytes = request(&app, "GET", &url, Some(&f.cookie), None)
         .await
