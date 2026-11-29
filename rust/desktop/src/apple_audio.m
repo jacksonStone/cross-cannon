@@ -251,7 +251,8 @@ static void emit(NSDictionary *event) {
 - (void)loadPrivate:(NSString *)url generation:(NSUInteger)generation {
     NSURL *location = [NSURL URLWithString:url];
     BOOL completedChapter = [location.path hasPrefix:@"/api/narration/chapter/"];
-    if (!location || (![location.path hasPrefix:@"/api/narration/audio/"] && !completedChapter)) { [self stop]; emit(@{@"type":@"error",@"message":@"Invalid AI narration address"}); return; }
+    BOOL savedUnit = [location.path hasPrefix:@"/api/narration/saved/"];
+    if (!location || (![location.path hasPrefix:@"/api/narration/audio/"] && !completedChapter && !savedUnit)) { [self stop]; emit(@{@"type":@"error",@"message":@"Invalid AI narration address"}); return; }
     NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     config.URLCache = nil; config.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
     config.HTTPCookieStorage = nil; config.HTTPShouldSetCookies = NO;

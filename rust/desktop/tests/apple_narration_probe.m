@@ -9,11 +9,11 @@ extern void cross_canon_audio_command(int command);
 extern char *cross_canon_audio_poll(void);
 extern void cross_canon_audio_free(char *event);
 void cross_canon_audio_wake(void) {}
-static void play(NSString *origin, BOOL completedChapter) {
+static void play(NSString *origin, BOOL completedChapter, BOOL savedUnits) {
     NSMutableArray *units = [NSMutableArray new];
     for (NSString *letter in completedChapter ? @[@"a"] : @[@"a",@"b"]) {
         NSString *identifier = [@"" stringByPaddingToLength:64 withString:letter startingAtIndex:0];
-        [units addObject:@{@"id":@"anf03:vi.iv.i",@"title":@"On Prayer 1 · AI narration",@"audio":@{@"url":[NSString stringWithFormat:@"%@/api/narration/%@/%@",origin,completedChapter ? @"chapter" : @"audio",identifier],@"startSeconds":@0,@"endSeconds":NSNull.null},@"fallback":NSNull.null}];
+        [units addObject:@{@"id":@"anf03:vi.iv.i",@"title":@"On Prayer 1 · AI narration",@"audio":@{@"url":[NSString stringWithFormat:@"%@/api/narration/%@/%@",origin,completedChapter ? @"chapter" : savedUnits ? @"saved" : @"audio",identifier],@"startSeconds":@0,@"endSeconds":NSNull.null},@"fallback":NSNull.null}];
     }
     NSData *data = [NSJSONSerialization dataWithJSONObject:@{@"chapters":units,@"index":@0,@"private_token":@"private-mock-session"} options:0 error:nil];
     cross_canon_audio_play([[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].UTF8String);
@@ -46,7 +46,7 @@ int main(int argc,char **argv) {
     @autoreleasepool {
         if (argc != 2 && argc != 3) return 2;
         BOOL completedChapter = argc == 3 && strcmp(argv[2],"--completed-chapter") == 0;
-        play([NSString stringWithUTF8String:argv[1]], completedChapter);
+        play([NSString stringWithUTF8String:argv[1]], completedChapter, argc == 3 && strcmp(argv[2],"--saved-units") == 0);
         if (completedChapter) {
             NSUInteger playing = 0; NSDate *started = NSDate.date;
             while (-started.timeIntervalSinceNow < 8 && playing < 2) {

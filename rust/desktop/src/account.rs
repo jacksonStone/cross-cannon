@@ -1890,6 +1890,57 @@ mod narration_entry_tests {
         write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
     }
     #[test]
+    fn narration_owner_default_play_uses_selected_bible_recordings_before_generation() {
+        let library = Arc::new(Library::load(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap());
+        let ctx = egui::Context::default();
+        let mut app = Desktop::initialize(&ctx, None, library.clone());
+        let (tx, rx) = mpsc::channel();
+        app.audio_tx = Arc::new(tx);
+        app.account.saved.user = Some(User { id: "private-owner".into(), name: "Test Reader".into(), email: "reader@example.test".into() });
+        for enabled in [false, true] {
+            app.narration.enabled = enabled;
+            for translation in [reading_translation::Translation::Web, reading_translation::Translation::Msb] {
+                app.state.scripture_translation = translation;
+                app.play_audio("John:3");
+                let audio::Command::Play(plan) = rx.try_recv().expect("Default Play must emit the matching saved recording immediately, including for the narration owner") else { panic!("Expected recorded playback"); };
+                let expected = downloads::PlaybackSources::new(&library.root).resolve(&translation.audio(&library, "John:3").unwrap().url);
+                assert_eq!(plan.chapters[plan.index].audio.url, expected);
+                assert!(plan.private_token.is_none(), "Public recordings must not use private narration auth");
+                if translation == reading_translation::Translation::Msb {
+                    assert!(plan.chapters.iter().all(|chapter| chapter.fallback.is_none()), "MSB may never fall back to another translation");
+                }
+                app.audio_failed("Recording temporarily unavailable".into());
+                app.play_audio("John:3");
+                let audio::Command::Play(retry) = rx.try_recv().expect("A recording failure must retry that recording, never switch to AI") else { panic!("Expected recorded retry"); };
+                assert_eq!(retry.chapters[retry.index].audio.url, expected);
+                app.stop_audio();
+                assert!(matches!(rx.try_recv(), Ok(audio::Command::Stop)));
+            }
+        }
+        app.narration.enabled = true;
+        app.state.scripture_translation = reading_translation::Translation::Web;
+        app.active_chapter_id = "John:3".into();
+        app.select_audio_source(false);
+        assert!(matches!(rx.try_recv(), Ok(audio::Command::Stop)));
+        assert!(app.narration_selected("John:3"), "An explicit AI choice applies to its exact context");
+        assert!(!app.narration_selected("John:4"), "An AI choice must not carry to another chapter");
+        app.state.scripture_translation = reading_translation::Translation::Msb;
+        assert!(!app.narration_selected("John:3"), "An AI choice must not carry to another translation");
+        app.play_audio("John:3");
+        let audio::Command::Play(msb) = rx.try_recv().unwrap() else { panic!("Expected selected MSB recording"); };
+        assert!(msb.chapters[msb.index].audio.url.contains("/audio/msb/"));
+        assert!(reading_translation::Translation::Msb.audio(&library, "Tobit:1").is_none());
+        assert!(reading_translation::Translation::Msb.fallback(&library, "Tobit:1").is_none());
+        assert_eq!(app.narration_version("Tobit:1"), "msb");
+        app.active_chapter_id = "John:3".into();
+        app.audio_chapter = Some("anf03:vi.iv.i".into());
+        app.audio_private = true;
+        app.playing = true;
+        app.audio_loading = false;
+        assert_eq!(app.audio_label(), "Play audio", "The selected recorded chapter must not claim to pause another chapter's AI audio");
+    }
+
+    #[test]
     fn real_play_entry_preserves_recordings_and_owner_units_stop_on_account_change() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let origin = format!("http://{}",listener.local_addr().unwrap());
@@ -1921,8 +1972,8 @@ mod narration_entry_tests {
         app.account.saved.user=Some(User {id:"private-owner".into(),name:"Test Reader".into(),email:"reader@example.test".into()});
         app.account.token=Some("private-test-session".into());app.account.sync_origin=Some(origin.clone());
         wait_until(|| {app.narration_tick(&ctx);app.narration.enabled});
-        assert!(app.narration.selected());
-        assert_eq!(app.audio_label(),"Play AI narration");
+        assert!(app.narration_selected("anf03:vi.iv.i"));
+        assert_eq!(app.audio_label(),"Play audio");
         app.set_original_view(true);
         let chapter = &library.chapter("anf03:vi.iv.i").unwrap().1;
         let on_prayer = library.passage(&chapter.passage_ids[0]).unwrap();

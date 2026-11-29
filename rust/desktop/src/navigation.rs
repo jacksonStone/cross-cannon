@@ -72,7 +72,7 @@ impl Desktop {
     }
 
     pub(super) fn play_audio(&mut self, chapter_id: &str) {
-        if self.narration.selected() {
+        if self.narration_selected(chapter_id) {
             let version = self.narration_version(chapter_id);
             if self.audio_chapter.as_deref() == Some(chapter_id) && !self.narration.waiting() && self.narration.active {
                 if self.playing || self.audio_loading || !self.narration.retry_build() {
@@ -88,6 +88,9 @@ impl Desktop {
             self.audio_chapter = Some(chapter_id.into());
             self.message = if self.narration.waiting_to_play() { "Preparing chapter audio…" } else { "AI narration paused" }.into();
             return;
+        }
+        if self.audio_private || self.narration.has_session() {
+            self.stop_audio();
         }
         let translation = self.state.scripture_translation;
         if self.audio_chapter.as_deref() == Some(chapter_id) {

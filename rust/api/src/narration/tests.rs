@@ -1158,7 +1158,18 @@ async fn on_prayer_submits_modernization_even_for_original_alias_and_only_change
     assert!(!spoken.contains("a new breadth be sewn to a new garment"));
     let count = calls.load(Ordering::SeqCst);
     let replay = data(get_plan("original").await).await;
-    assert_eq!(replay, modernized);
+    let saved = replay["savedPrefix"].as_array().unwrap();
+    assert_eq!(saved.len(), units.len());
+    for (cached, unit) in saved.iter().zip(units) {
+        assert_eq!(cached["id"], unit["id"]);
+        assert_eq!(
+            cached["url"],
+            format!("/api/narration/saved/{}", unit["id"].as_str().unwrap())
+        );
+    }
+    let mut expected_replay = modernized.clone();
+    expected_replay["savedPrefix"] = replay["savedPrefix"].clone();
+    assert_eq!(replay, expected_replay,"only free saved-audio availability changes after generation; canonical identity stays identical");
     assert_eq!(
         request(
             &app,
@@ -2262,4 +2273,282 @@ async fn failed_job_retains_a_safe_provider_reason_across_restart() {
     .await;
     assert_eq!(reopened["failureCode"], "provider_unavailable");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn existing_saved_plan_reports_only_the_valid_contiguous_prefix_without_generation() {
+    let f = Fixture::with_on_prayer();
+    let (provider, calls, _, task) = mock().await;
+    let cache = f.cache();
+    let app = f.app(cache.clone(), provider);
+    let plan = chapter_plan(&app, &f.cookie, "anf03:vi.iv.i").await;
+    let units = plan["units"].as_array().unwrap();
+    assert!(units.len() > 2);
+    assert_eq!(plan["savedPrefix"], json!([]));
+    for index in [0, 2] {
+        assert_eq!(
+            request(
+                &app,
+                "GET",
+                units[index]["url"].as_str().unwrap(),
+                Some(&f.cookie),
+                None
+            )
+            .await
+            .status(),
+            StatusCode::OK
+        );
+    }
+    let before = f.reserved_usage();
+    let replanned = chapter_plan(&app, &f.cookie, "anf03:vi.iv.i").await;
+    let prefix = replanned["savedPrefix"].as_array().unwrap();
+    assert_eq!(
+        prefix.len(),
+        1,
+        "a cached later unit must not bridge a missing unit"
+    );
+    assert_eq!(prefix[0]["id"], units[0]["id"]);
+    assert_eq!(
+        prefix[0]["url"],
+        format!("/api/narration/saved/{}", units[0]["id"].as_str().unwrap())
+    );
+    let path = cache.unit_path(units[0]["id"].as_str().unwrap()).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    assert_eq!(prefix[0]["bytes"], original.len());
+    assert!(prefix[0]["durationSeconds"].as_f64().unwrap() > 0.0);
+    assert_eq!(replanned["job"]["id"], plan["job"]["id"]);
+    assert!(replanned["completedChapter"].is_null());
+    // A same-sized corrupt header must not be advertised as saved audio.
+    let mut corrupt = original.clone();
+    corrupt[24..28].copy_from_slice(&44_100u32.to_le_bytes());
+    std::fs::write(&path, corrupt).unwrap();
+    assert_eq!(
+        chapter_plan(&app, &f.cookie, "anf03:vi.iv.i").await["savedPrefix"],
+        json!([])
+    );
+    let invalid_saved = format!("/api/narration/saved/{}", units[0]["id"].as_str().unwrap());
+    let invalid = request(&app, "GET", &invalid_saved, Some(&f.cookie), None).await;
+    assert_eq!(invalid.status(), StatusCode::NOT_FOUND);
+    assert_eq!(data(invalid).await["code"], "saved_audio_missing");
+    assert_eq!(f.reserved_usage(), before);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    task.abort();
+}
+
+#[tokio::test]
+async fn existing_saved_route_streams_ranges_head_and_restart_replay_without_charging() {
+    let f = Fixture::new();
+    let (provider, calls, _, task) = mock().await;
+    let cache = f.cache();
+    let app = f.app(cache.clone(), provider);
+    let generated = plan_url(&app, &f.cookie).await;
+    let response = request(&app, "GET", &generated, Some(&f.cookie), None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let saved = generated.replace("/audio/", "/saved/");
+    let before = f.reserved_usage();
+    let hit = request(&app, "GET", &saved, Some(&f.cookie), None).await;
+    assert_eq!(hit.status(), StatusCode::OK);
+    assert_eq!(hit.headers()["cache-control"], "private, no-store");
+    assert_eq!(hit.headers()["accept-ranges"], "bytes");
+    assert_eq!(hit.into_body().collect().await.unwrap().to_bytes(), bytes);
+    let ranged = app
+        .clone()
+        .oneshot(
+            HttpRequest::builder()
+                .uri(&saved)
+                .header("cookie", &f.cookie)
+                .header("range", "bytes=44-51")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ranged.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        ranged.headers()["content-range"],
+        format!("bytes 44-51/{}", bytes.len())
+    );
+    assert_eq!(
+        ranged.into_body().collect().await.unwrap().to_bytes(),
+        &bytes[44..52]
+    );
+    let invalid = app
+        .clone()
+        .oneshot(
+            HttpRequest::builder()
+                .uri(&saved)
+                .header("cookie", &f.cookie)
+                .header("range", "bytes=999999-")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+    let head = request(&app, "HEAD", &saved, Some(&f.cookie), None).await;
+    assert_eq!(head.status(), StatusCode::OK);
+    assert_eq!(head.headers()["content-length"], bytes.len().to_string());
+    assert!(head
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes()
+        .is_empty());
+    assert_eq!(f.reserved_usage(), before);
+    drop(app);
+    drop(cache);
+    task.abort();
+    task.await.unwrap_err();
+    let app = f.app(
+        f.cache_with_characters(0),
+        ProviderConfig::loopback("ws://127.0.0.1:1".into()),
+    );
+    let replay = request(&app, "GET", &saved, Some(&f.cookie), None).await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    assert_eq!(
+        replay.into_body().collect().await.unwrap().to_bytes(),
+        bytes
+    );
+    assert_eq!(f.reserved_usage(), before);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn existing_saved_misses_never_start_jobs_generate_or_charge() {
+    let f = Fixture::new();
+    let (provider, calls, _, task) = mock().await;
+    let app = f.app(f.cache(), provider);
+    let plan = chapter_plan(&app, &f.cookie, "John:3").await;
+    let saved = format!(
+        "/api/narration/saved/{}",
+        plan["units"][0]["id"].as_str().unwrap()
+    );
+    for _ in 0..3 {
+        let missing = request(&app, "GET", &saved, Some(&f.cookie), None).await;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        assert_eq!(data(missing).await["code"], "saved_audio_missing");
+        assert_eq!(
+            request(&app, "HEAD", &saved, Some(&f.cookie), None)
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+    let status = data(
+        request(
+            &app,
+            "GET",
+            plan["job"]["statusUrl"].as_str().unwrap(),
+            Some(&f.cookie),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status["state"], "ready");
+    assert_eq!(status["completedUnits"], 0);
+    assert_eq!(f.reserved_usage(), (0, 0));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    task.abort();
+}
+
+#[tokio::test]
+async fn existing_saved_reads_revalidate_owner_settings_edition_and_current_text() {
+    let f = Fixture::with_on_prayer();
+    let (provider, calls, _, task) = mock().await;
+    let cache = f.cache();
+    let app = f.app(cache.clone(), provider.clone());
+    let plan = chapter_plan(&app, &f.cookie, "anf03:vi.iv.i").await;
+    let id = plan["units"][0]["id"].as_str().unwrap();
+    assert_eq!(
+        request(
+            &app,
+            "GET",
+            plan["units"][0]["url"].as_str().unwrap(),
+            Some(&f.cookie),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let saved = format!("/api/narration/saved/{id}");
+    assert_eq!(
+        request(&app, "GET", &saved, Some(&f.cookie), None)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let before = f.reserved_usage();
+    assert_eq!(
+        request(&app, "GET", &saved, None, None).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let other = f.token_for("other@example.test", "other-saved-owner");
+    let mut state = regression_routes(&f, cache.clone(), provider.clone());
+    Arc::get_mut(Arc::get_mut(&mut state).unwrap().service.as_mut().unwrap())
+        .unwrap()
+        .owners
+        .insert("other@example.test".into());
+    let two_owners = routes(state);
+    assert_eq!(
+        request(&two_owners, "GET", &saved, Some(&other), None)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let mut state = regression_routes(&f, cache.clone(), provider.clone());
+    Arc::get_mut(Arc::get_mut(&mut state).unwrap().service.as_mut().unwrap())
+        .unwrap()
+        .settings
+        .voice = "marin".into();
+    let different_voice = routes(state);
+    assert_eq!(
+        request(&different_voice, "GET", &saved, Some(&f.cookie), None)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let original = cache.descriptor(id).unwrap();
+    let mut wrong_version = original.clone();
+    wrong_version.version = "msb".into();
+    let db = rusqlite::Connection::open(f.root.join("cache/cache.sqlite")).unwrap();
+    db.execute(
+        "UPDATE descriptors SET descriptor=? WHERE id=?",
+        rusqlite::params![serde_json::to_string(&wrong_version).unwrap(), id],
+    )
+    .unwrap();
+    assert_eq!(
+        request(&app, "GET", &saved, Some(&f.cookie), None)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    db.execute(
+        "UPDATE descriptors SET descriptor=? WHERE id=?",
+        rusqlite::params![serde_json::to_string(&original).unwrap(), id],
+    )
+    .unwrap();
+    let path = f
+        .root
+        .join("public/church-fathers-preview/chapters/anf03_vi.iv.i.json");
+    let mut chapter: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    chapter["verses"][0]["modernizedText"] =
+        json!("A changed canonical modernization begins here.");
+    std::fs::write(&path, serde_json::to_vec(&chapter).unwrap()).unwrap();
+    assert_eq!(
+        request(&app, "GET", &saved, Some(&f.cookie), None)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        chapter_plan(&app, &f.cookie, "anf03:vi.iv.i").await["savedPrefix"],
+        json!([])
+    );
+    assert_eq!(f.reserved_usage(), before);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    task.abort();
 }

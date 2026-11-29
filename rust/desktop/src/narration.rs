@@ -38,6 +38,16 @@ struct Plan {
     job: Option<Job>,
     #[serde(default)]
     completed_chapter: Option<Unit>,
+    #[serde(default)]
+    saved_prefix: Vec<Unit>,
+    #[serde(skip)]
+    saved_only: bool,
+}
+
+struct SourceChoice {
+    chapter: String,
+    version: String,
+    recorded: bool,
 }
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -249,7 +259,9 @@ pub(super) struct Narration {
     checked: Option<Instant>,
     context: egui::Context,
     pub enabled: bool,
-    pub recorded: bool,
+    source_choice: Option<SourceChoice>,
+    saved_count: Option<usize>,
+    playback_context: Option<(String, String)>,
     pub active: bool,
     pending: Option<(String, String)>,
     wants_play: bool,
@@ -274,7 +286,9 @@ impl Default for Narration {
             rx,
             checked: None,
             enabled: false,
-            recorded: false,
+            source_choice: None,
+            saved_count: None,
+            playback_context: None,
             active: false,
             pending: None,
             context: Default::default(),
@@ -309,6 +323,16 @@ impl Narration {
                 None => problem.clone(),
             });
         }
+        if let Some(saved) = self.saved_count {
+            let suffix = if self.failed {
+                " · Playback paused. Tap Play to retry."
+            } else if saved < self.known_total {
+                " · Prepare remaining chapter audio in Reader tools"
+            } else {
+                ""
+            };
+            return Some(format!("Saved audio · {saved} of {} batches{suffix}", self.known_total));
+        }
         if let Some(progress) = &self.progress {
             if progress.state == BuildState::Complete && self.failed {
                 return Some("Chapter audio saved · Playback paused. Tap Play to retry.".into());
@@ -323,8 +347,16 @@ impl Narration {
         }
         Some("Preparing chapter audio…".into())
     }
-    pub fn selected(&self) -> bool {
-        self.enabled && !self.recorded
+    fn choice(&self, chapter: &str, version: &str) -> Option<bool> {
+        self.source_choice.as_ref()
+            .filter(|choice| choice.chapter == chapter && choice.version == version)
+            .map(|choice| choice.recorded)
+    }
+    pub fn needs_preparation(&self) -> bool {
+        self.saved_count.is_some_and(|saved| saved < self.known_total)
+    }
+    fn matches_context(&self, chapter: &str, version: &str) -> bool {
+        self.playback_context.as_ref().is_some_and(|(c, v)| c == chapter && v == version)
     }
     pub fn waiting(&self) -> bool {
         self.pending.is_some() || self.retrying
@@ -337,7 +369,8 @@ impl Narration {
     }
     fn waiting_to_play_for(&self, chapter: &str) -> bool {
         self.wants_play
-            && (self.retrying || self.pending.as_ref().is_some_and(|(id, _)| id == chapter))
+            && ((self.retrying && self.playback_context.as_ref().is_some_and(|(id, _)| id == chapter))
+                || self.pending.as_ref().is_some_and(|(id, _)| id == chapter))
     }
     fn run(&self, ctx: &egui::Context, job: impl platform::Task<Output = Event>) {
         let tx = self.tx.clone();
@@ -365,6 +398,8 @@ impl Narration {
         self.ready = None;
         self.wants_play = false;
         self.active = false;
+        self.saved_count = None;
+        self.playback_context = None;
     }
     pub fn stop(&mut self) {
         self.cancel();
@@ -388,7 +423,7 @@ impl Narration {
             self.cancel();
             self.credentials = credentials;
             self.enabled = false;
-            self.recorded = false;
+            self.source_choice = None;
             self.checked = None;
         }
         if self.credentials.is_some()
@@ -473,6 +508,7 @@ impl Narration {
                     self.pending = None;
                     let result = result.and_then(|plan| {
                         self.known_total = plan.units.len();
+                        self.saved_count = plan.saved_only.then_some(plan.saved_prefix.len());
                         if let Some(complete) = &plan.completed_chapter {
                             self.progress = Some(BuildProgress {
                                 id: plan
@@ -571,6 +607,7 @@ impl Narration {
             return None;
         };
         self.build = Some(build.clone());
+        self.playback_context = Some((chapter.into(), version.into()));
         self.pending = Some((chapter.into(), version.into()));
         self.wants_play = true;
         let chapter = chapter.to_string();
@@ -578,6 +615,7 @@ impl Narration {
         let metadata_tx = self.tx.clone();
         let generation = self.generation;
         let metadata_context = self.context.clone();
+        let saved_first = self.choice(&chapter, &version) != Some(false);
         self.run(&self.context, async move {
             let result = async {
                 let client = platform::http_client(Duration::from_secs(30))?;
@@ -594,14 +632,15 @@ impl Narration {
                     // Never echo private URLs, credentials, provider errors or text.
                     bail!(request_problem(status.as_u16()));
                 }
-                let plan = response.json::<Plan>().await.map_err(|_| {
+                let mut plan = response.json::<Plan>().await.map_err(|_| {
                     anyhow::anyhow!("Chapter audio response could not be read. Tap Play to retry.")
                 })?;
                 // Validate all private addresses before a server build can start.
                 playback_plan_ref(&plan, &chapter, &version)?;
+                plan.saved_only = saved_first && !plan.saved_prefix.is_empty() && plan.completed_chapter.is_none();
                 let _ = metadata_tx.send((generation, Event::Metadata(plan.units.len())));
                 metadata_context.request_repaint();
-                if plan.completed_chapter.is_none() {
+                if plan.completed_chapter.is_none() && !plan.saved_only {
                     if let Some(job) = plan.job.clone() {
                         build.start(job).await?;
                     }
@@ -665,6 +704,11 @@ fn playback_plan_ref(plan: &Plan, chapter: &str, version: &str) -> Result<()> {
             "Invalid narration unit"
         );
     }
+    ensure!(plan.saved_prefix.len() <= plan.units.len(), "Invalid saved narration prefix");
+    ensure!(!plan.saved_only || !plan.saved_prefix.is_empty(), "Invalid saved narration prefix");
+    for (saved, canonical) in plan.saved_prefix.iter().zip(&plan.units) {
+        ensure!(saved.id == canonical.id && saved.url == format!("/api/narration/saved/{}", saved.id), "Invalid saved narration prefix");
+    }
     if let Some(complete) = &plan.completed_chapter {
         ensure!(
             valid_id(&complete.id)
@@ -683,6 +727,7 @@ fn playback_plan(
     playback_plan_ref(&plan, chapter, version)?;
     let units = match plan.completed_chapter {
         Some(complete) => vec![complete],
+        None if plan.saved_only => plan.saved_prefix,
         None => plan.units,
     };
     let chapters = units
@@ -721,10 +766,8 @@ impl Desktop {
         if let Some(error) = self.study.storage_error() {
             return error.to_string();
         }
-        if self.narration.selected() {
-            if let Some(status) = self.narration.status() {
-                return status;
-            }
+        if let Some(status) = self.narration_status() {
+            return status;
         }
         self.message.clone()
     }
@@ -744,8 +787,21 @@ impl Desktop {
             "modernized"
         }
     }
+    pub(super) fn narration_selected(&self, chapter: &str) -> bool {
+        self.narration.enabled && !self.narration.choice(chapter, self.narration_version(chapter))
+            .unwrap_or_else(|| self.state.scripture_translation.audio(&self.library, chapter).is_some())
+    }
+    pub(super) fn narration_needs_preparation(&self, chapter: &str) -> bool {
+        self.narration.needs_preparation() && self.narration.matches_context(chapter, self.narration_version(chapter))
+    }
+    pub(super) fn narration_status(&self) -> Option<String> {
+        if self.narration_selected(&self.active_chapter_id)
+            && self.narration.matches_context(&self.active_chapter_id, self.narration_version(&self.active_chapter_id)) {
+            self.narration.status()
+        } else { None }
+    }
     pub(super) fn audio_available(&self, chapter: &str) -> bool {
-        self.narration.selected()
+        self.narration_selected(chapter)
             || self
                 .state
                 .scripture_translation
@@ -753,20 +809,16 @@ impl Desktop {
                 .is_some()
     }
     pub(super) fn audio_control_playing(&self, chapter: &str) -> bool {
-        if self.narration.selected() {
-            ((self.playing || self.audio_loading) && self.audio_chapter.as_deref() == Some(chapter))
-                || self.narration.waiting_to_play_for(chapter)
-        } else {
-            self.playing || self.audio_loading || self.narration.waiting_to_play()
-        }
+        ((self.playing || self.audio_loading) && self.audio_chapter.as_deref() == Some(chapter))
+            || self.narration.waiting_to_play_for(chapter)
     }
     pub(super) fn audio_label(&self) -> &'static str {
         match (
-            self.narration.selected(),
+            self.narration_selected(&self.active_chapter_id),
             self.audio_control_playing(&self.active_chapter_id),
         ) {
             (true, true) => "Pause AI narration",
-            (true, false) if self.narration.failed => "Retry chapter audio",
+            (true, false) if self.narration.failed && self.audio_chapter.as_deref() == Some(self.active_chapter_id.as_str()) => "Retry chapter audio",
             (true, false) => "Play AI narration",
             (false, true) => "Pause audio",
             (false, false) => "Play audio",
@@ -799,26 +851,28 @@ impl Desktop {
         self.message.clear();
     }
     pub(super) fn select_audio_source(&mut self, recorded: bool) {
-        if !self.narration.enabled || self.narration.recorded == recorded {
+        let chapter = self.active_chapter_id.clone();
+        let version = self.narration_version(&chapter).to_owned();
+        if !self.narration.enabled || self.narration.choice(&chapter, &version) == Some(recorded) {
             return;
         }
-        self.stop_audio();
-        self.narration.recorded = recorded;
+        let prepare = !recorded && self.narration_needs_preparation(&chapter);
+        if prepare {
+            self.stop_audio_for_narration_chapter(&chapter);
+        } else {
+            self.stop_audio();
+        }
+        self.narration.source_choice = Some(SourceChoice { chapter: chapter.clone(), version, recorded });
         self.message.clear();
+        if prepare {
+            self.play_audio(&chapter);
+        }
     }
     pub(super) fn narration_tick(&mut self, ctx: &egui::Context) {
-        let was_enabled = self.narration.enabled;
         let had_private_session = self.narration.has_session() || self.audio_private;
         let (changed, plan) = self
             .narration
             .tick(ctx, self.account.narration_credentials());
-        if !was_enabled
-            && self.narration.enabled
-            && self.audio_chapter.is_some()
-            && !self.audio_private
-        {
-            self.narration.recorded = true;
-        }
         if changed && had_private_session {
             // tick has already invalidated the old account and may have begun
             // a fresh capability request. Do not cancel that new generation.
@@ -873,6 +927,15 @@ mod tests {
             origin: "https://reader.example.test".into(),
         }
     }
+    #[test]
+    fn retry_waiting_is_scoped_to_the_playback_chapter() {
+        let mut narration = Narration::default();
+        narration.wants_play = true;
+        narration.retrying = true;
+        narration.playback_context = Some(("John:3".into(), "web".into()));
+        assert!(narration.waiting_to_play_for("John:3"));
+        assert!(!narration.waiting_to_play_for("John:4"), "A retry in another chapter must not turn this chapter's Play into Pause");
+    }
     fn plan() -> Plan {
         let id = "a".repeat(64);
         Plan {
@@ -880,12 +943,33 @@ mod tests {
             version: "modernized".into(),
             job: None,
             completed_chapter: None,
+            saved_prefix: Vec::new(),
+            saved_only: false,
             units: vec![Unit {
                 id: id.clone(),
                 url: format!("/api/narration/audio/{id}"),
                 title: "On Prayer 1".into(),
             }],
         }
+    }
+    #[test]
+    fn saved_narration_prefix_is_ordered_and_uses_only_read_only_addresses() {
+        let mut p = plan();
+        let first = &p.units[0];
+        p.saved_prefix = vec![Unit { id: first.id.clone(), url: format!("/api/narration/saved/{}", first.id), title: first.title.clone() }];
+        p.saved_only = true;
+        let saved = playback_plan(p, "anf03:vi.iv.i", "modernized", &credentials()).unwrap();
+        assert_eq!(saved.chapters.len(), 1);
+        assert!(saved.chapters[0].audio.url.contains("/api/narration/saved/"));
+        assert!(saved.chapters[0].fallback.is_none());
+        let mut wrong = plan();
+        wrong.saved_prefix = vec![Unit { id: "b".repeat(64), url: format!("/api/narration/saved/{}", "b".repeat(64)), title: "Wrong position".into() }];
+        wrong.saved_only = true;
+        assert!(playback_plan(wrong, "anf03:vi.iv.i", "modernized", &credentials()).is_err());
+        let mut generating = plan();
+        generating.saved_prefix = generating.units.clone();
+        generating.saved_only = true;
+        assert!(playback_plan(generating, "anf03:vi.iv.i", "modernized", &credentials()).is_err());
     }
     #[test]
     fn narration_plan_rejects_cross_origin_and_changed_edition() {

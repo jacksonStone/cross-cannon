@@ -1021,10 +1021,11 @@ float cross_canon_keyboard_height(void) {
         NSMutableArray *sources = [NSMutableArray new];
         for (NSString *source in @[@"ai", @"recorded"]) {
             if ([source isEqual:@"recorded"] && ![model[@"recordedAvailable"] boolValue]) continue;
-            UIAction *action = [UIAction actionWithTitle:[source isEqual:@"ai"] ? @"AI narration" : @"Recorded audio" image:nil identifier:nil handler:^(__unused UIAction *a) {
+            BOOL prepare = [source isEqual:@"ai"] && [model[@"narrationNeedsPreparation"] boolValue];
+            UIAction *action = [UIAction actionWithTitle:[source isEqual:@"ai"] ? (prepare ? @"Prepare remaining chapter audio" : @"AI narration") : @"Recorded audio" image:nil identifier:nil handler:^(__unused UIAction *a) {
                 CCEvent(@"audio-source", source, nil, 0);
             }];
-            action.state = ([source isEqual:@"ai"] == [model[@"aiNarration"] boolValue]) ? UIMenuElementStateOn : UIMenuElementStateOff;
+            action.state = !prepare && ([source isEqual:@"ai"] == [model[@"aiNarration"] boolValue]) ? UIMenuElementStateOn : UIMenuElementStateOff;
             [sources addObject:action];
         }
         [menu addObject:[UIMenu menuWithTitle:@"Audio source" children:sources]];

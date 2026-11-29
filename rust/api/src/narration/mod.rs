@@ -229,6 +229,7 @@ fn routes(state: Arc<Routes>) -> Router {
         .route("/api/narration/capabilities", get(capabilities))
         .route("/api/narration/plan", post(plan))
         .route("/api/narration/audio/{id}", get(audio))
+        .route("/api/narration/saved/{id}", get(saved_audio))
         .route("/api/narration/jobs/{id}", get(job_status))
         .route("/api/narration/jobs/{id}/start", post(job_start))
         .route("/api/narration/jobs/{id}/cancel", post(job_cancel))
@@ -315,13 +316,15 @@ async fn plan(State(state): State<Arc<Routes>>, request: Request) -> Result<Resp
         .map_err(|_| Failure::busy().into_response())?;
     let root = state.root.clone();
     let library = state.library.clone();
-    let resolved = tokio::task::spawn_blocking(move || {
-        let _slot = slot;
-        catalog::resolve(&root, &library, &request.chapter_id, &request.version)
+    let (resolved, slot) = tokio::task::spawn_blocking(move || {
+        let resolved = catalog::resolve(&root, &library, &request.chapter_id, &request.version);
+        // Return the permit to the header-inspection task. If the HTTP caller
+        // disappears, the blocking task still owns it until its work finishes.
+        (resolved, slot)
     })
     .await
-    .map_err(|_| Failure::unavailable().into_response())?
-    .map_err(|_| {
+    .map_err(|_| Failure::unavailable().into_response())?;
+    let resolved = resolved.map_err(|_| {
         error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "AI narration is not available for this text edition or its rights are not supported.",
@@ -353,6 +356,27 @@ async fn plan(State(state): State<Arc<Routes>>, request: Request) -> Result<Resp
             )
         })
         .collect::<Vec<_>>();
+    // Hold the resolution permit through bounded header inspection. Even the
+    // largest allowed chapter reads at most 8,192 canonical 44-byte headers,
+    // never entire audio files, and stops at the first missing/invalid unit.
+    let prefix_cache = service.cache.clone();
+    let prefix_ids = descriptors
+        .iter()
+        .map(|(id, _)| id.clone())
+        .collect::<Vec<_>>();
+    let prefix_title = resolved.title.clone();
+    let saved_prefix = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        let mut prefix = Vec::new();
+        for (i, id) in prefix_ids.iter().take(catalog::MAX_CHAPTER_UNITS).enumerate() {
+            let Some(metadata) = prefix_cache.unit_path(id).ok()
+                .and_then(|path| chapter_audio::inspect_part(&path).ok())
+                .filter(|metadata| metadata.bytes <= cache::MAX_CLIP_BYTES)
+            else { break; };
+            prefix.push(json!({"id":id,"url":format!("/api/narration/saved/{id}"),"title":format!("{prefix_title} · {} of {}",i+1,prefix_ids.len()),"bytes":metadata.bytes,"durationSeconds":metadata.samples as f64/24_000.0}));
+        }
+        prefix
+    }).await.map_err(|_| Failure::unavailable().into_response())?;
     service
         .cache
         .describe(&descriptors)
@@ -367,7 +391,7 @@ async fn plan(State(state): State<Arc<Routes>>, request: Request) -> Result<Resp
         .map_err(IntoResponse::into_response)?;
     let units=descriptors.iter().enumerate().map(|(i,(id,_))|json!({"id":id,"url":format!("/api/narration/audio/{id}"),"title":format!("{} · {} of {}",resolved.title,i+1,descriptors.len())})).collect::<Vec<_>>();
     Ok(with_cookie(
-        Json(json!({"chapterId":resolved.chapter_id,"version":resolved.version,"units":units,"job":{"id":job.id,"startUrl":format!("/api/narration/jobs/{}/start",job.id),"cancelUrl":format!("/api/narration/jobs/{}/cancel",job.id),"statusUrl":format!("/api/narration/jobs/{}",job.id)},"completedChapter":service.jobs.completed(&job)}))
+        Json(json!({"chapterId":resolved.chapter_id,"version":resolved.version,"units":units,"savedPrefix":saved_prefix,"job":{"id":job.id,"startUrl":format!("/api/narration/jobs/{}/start",job.id),"cancelUrl":format!("/api/narration/jobs/{}/cancel",job.id),"statusUrl":format!("/api/narration/jobs/{}",job.id)},"completedChapter":service.jobs.completed(&job)}))
             .into_response(),
         cookie,
     ))
@@ -379,46 +403,7 @@ async fn audio(
 ) -> Result<Response, Response> {
     let (owner, cookie) = owner(&state, &headers, false).await?;
     let service = state.service.as_ref().unwrap().clone();
-    let slot = service
-        .resolution_slots
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| Failure::busy().into_response())?;
-    let descriptor = service
-        .cache
-        .descriptor(&id)
-        .map_err(IntoResponse::into_response)?;
-    let account = hash(owner.as_bytes());
-    if descriptor.account != account {
-        return Err(Failure::missing().into_response());
-    }
-    let root = state.root.clone();
-    let library = state.library.clone();
-    let resolved = tokio::task::spawn_blocking(move || {
-        let _slot = slot;
-        catalog::resolve(&root, &library, &descriptor.chapter, &descriptor.version)
-            .map(|c| (c, descriptor.unit))
-    })
-    .await
-    .map_err(|_| Failure::unavailable().into_response())?
-    .map_err(|_| Failure::missing().into_response())?;
-    let (chapter, index) = resolved;
-    let text = chapter
-        .units
-        .get(index)
-        .ok_or_else(|| Failure::missing().into_response())?;
-    if clip_id(
-        &account,
-        &chapter.chapter_id,
-        &chapter.version,
-        index,
-        &chapter.edition_identity,
-        text,
-        &service.settings,
-    ) != id
-    {
-        return Err(Failure::missing().into_response());
-    }
+    let text = current_unit(&state, &service, &id, &hash(owner.as_bytes())).await?;
     let bytes = if let Some(bytes) = service
         .jobs
         .managed_clip(&id)
@@ -446,6 +431,81 @@ async fn audio(
             .into_response(),
         cookie,
     ))
+}
+
+/// Both paid and saved-only routes revalidate the same current canonical input.
+/// A persisted descriptor alone never authorizes an older edition or voice.
+async fn current_unit(
+    state: &Routes,
+    service: &Service,
+    id: &str,
+    account: &str,
+) -> Result<String, Response> {
+    let slot = service
+        .resolution_slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| Failure::busy().into_response())?;
+    let descriptor = service
+        .cache
+        .descriptor(&id)
+        .map_err(IntoResponse::into_response)?;
+    if descriptor.account != account {
+        return Err(Failure::missing().into_response());
+    }
+    let root = state.root.clone();
+    let library = state.library.clone();
+    let resolved = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        catalog::resolve(&root, &library, &descriptor.chapter, &descriptor.version)
+            .map(|c| (c, descriptor.unit))
+    })
+    .await
+    .map_err(|_| Failure::unavailable().into_response())?
+    .map_err(|_| Failure::missing().into_response())?;
+    let (chapter, index) = resolved;
+    let text = chapter
+        .units
+        .get(index)
+        .ok_or_else(|| Failure::missing().into_response())?;
+    if clip_id(
+        account,
+        &chapter.chapter_id,
+        &chapter.version,
+        index,
+        &chapter.edition_identity,
+        text,
+        &service.settings,
+    ) != id
+    {
+        return Err(Failure::missing().into_response());
+    }
+    Ok(text.clone())
+}
+
+fn saved_missing() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({"error":"Saved AI narration is unavailable.","code":"saved_audio_missing"})),
+    )
+        .into_response()
+}
+
+/// This route cannot call the provider, resume a job, or reserve allowance.
+async fn saved_audio(
+    State(state): State<Arc<Routes>>,
+    UrlPath(id): UrlPath<String>,
+    headers: HeaderMap,
+) -> Result<Response, Response> {
+    let (owner, cookie) = owner(&state, &headers, false).await?;
+    let service = state.service.as_ref().unwrap();
+    current_unit(&state, service, &id, &hash(owner.as_bytes())).await?;
+    let path = service.cache.unit_path(&id).map_err(|_| saved_missing())?;
+    let metadata = chapter_audio::inspect_part(&path)
+        .ok()
+        .filter(|metadata| metadata.bytes <= cache::MAX_CLIP_BYTES)
+        .ok_or_else(saved_missing)?;
+    ranged_audio_file(path, metadata, &headers, cookie, saved_missing).await
 }
 
 async fn resolve_selection(
@@ -591,7 +651,6 @@ async fn chapter_audio_response(
     UrlPath(id): UrlPath<String>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
-    use tokio::io::{AsyncReadExt, AsyncSeekExt};
     let (_, cookie, r) = authorized_job(&state, &headers, &id, false).await?;
     let service = state.service.as_ref().unwrap();
     if service.jobs.completed(&r).is_none() {
@@ -603,6 +662,21 @@ async fn chapter_audio_response(
         .map_err(IntoResponse::into_response)?;
     let metadata =
         chapter_audio::inspect_part(&path).map_err(|_| Failure::missing().into_response())?;
+    ranged_audio_file(path, metadata, &headers, cookie, || {
+        Failure::missing().into_response()
+    })
+    .await
+}
+
+/// One bounded-memory Range/HEAD implementation for private saved WAV files.
+async fn ranged_audio_file(
+    path: PathBuf,
+    metadata: chapter_audio::AudioMetadata,
+    headers: &HeaderMap,
+    cookie: Option<String>,
+    missing: fn() -> Response,
+) -> Result<Response, Response> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
     let range = headers.get("range").map(|v| v.to_str().unwrap_or(""));
     let selection = audio_range(range, metadata.bytes);
     let Some((start, end, partial)) = selection else {
@@ -612,9 +686,7 @@ async fn chapter_audio_response(
         )
             .into_response());
     };
-    let mut file = tokio::fs::File::open(path)
-        .await
-        .map_err(|_| Failure::missing().into_response())?;
+    let mut file = tokio::fs::File::open(path).await.map_err(|_| missing())?;
     file.seek(std::io::SeekFrom::Start(start))
         .await
         .map_err(|_| Failure::unavailable().into_response())?;
