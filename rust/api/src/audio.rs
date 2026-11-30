@@ -30,7 +30,7 @@ pub fn router<S: Clone + Send + Sync + 'static>(root: &FsPath) -> Router<S> {
         }))
 }
 
-fn signing_config() -> Option<(Bucket, Credentials)> {
+pub(crate) fn signing_config() -> Option<(Bucket, Credentials)> {
     let name = env::var("CROSS_CANON_AUDIO_BUCKET").unwrap_or_else(|_| "crosscanon".into());
     let region = env::var("AWS_REGION")
         .or_else(|_| env::var("AWS_DEFAULT_REGION"))

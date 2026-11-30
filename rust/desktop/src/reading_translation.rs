@@ -47,6 +47,13 @@ fn msb_start_seconds(chapter_id: &str) -> f64 {
 }
 
 impl Translation {
+    pub(super) fn narration_version(self, _book: &str) -> &'static str {
+        if self == Self::Msb {
+            "msb"
+        } else {
+            "web"
+        }
+    }
     pub(super) fn audio(
         self,
         library: &Library,
@@ -67,8 +74,9 @@ impl Translation {
                 }
                 return None;
             }
+            return None;
         }
-        // Books outside MSB's scope display WEB text and retain its recordings.
+        // Audio never substitutes a different selected Scripture translation.
         library.audio(chapter_id)
     }
 
@@ -80,7 +88,6 @@ impl Translation {
         let (book, _) = library.chapter(chapter_id)?;
         if self == Self::Msb
             && book.corpus == Corpus::Scripture
-            && msb_recordings().contains_key(&book.title)
         {
             return None;
         }
@@ -98,6 +105,10 @@ mod tests {
         assert_eq!(msb_start_seconds("Genesis:1"), 2.46);
         assert_eq!(msb_start_seconds("Tobit:1"), 0.0);
         assert_eq!(msb_start_seconds("Genesis:999"), 0.0);
+        // Unsupported audio must not silently narrate a different edition.
+        assert_eq!(Translation::Msb.narration_version("Genesis"), "msb");
+        assert_eq!(Translation::Msb.narration_version("Tobit"), "msb");
+        assert_eq!(Translation::Web.narration_version("Genesis"), "web");
     }
 
     #[test]

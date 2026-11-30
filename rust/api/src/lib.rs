@@ -69,6 +69,7 @@ fn internal(error: impl std::fmt::Display) -> ApiError {
 pub fn router(state: Arc<AppState>) -> Router {
     let root = state.engine.library.root.clone();
     let resources = resources::router(root.clone()).merge(audio::router(&root));
+    let state_library = state.engine.library.clone();
     let compatibility = compat::router(state.clone());
     let api = Router::new()
         .route("/r/api", get(health))
@@ -82,7 +83,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .merge(api)
         .merge(compatibility)
-        .merge(accounts::router(root.clone()))
+        .merge(accounts::router(root.clone(), state_library))
         .merge(resources)
         .merge(browser::router(root))
         .fallback(|| async {
