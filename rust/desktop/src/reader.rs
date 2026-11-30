@@ -228,20 +228,12 @@ impl Desktop {
                     }
                 }
                 _ => {
-                    if self.narration.enabled {
-                        ui.label("Audio source");
-                        let ai_selected = self.narration_selected(&focused.chapter_id);
-                        let prepare = self.narration_needs_preparation(&focused.chapter_id);
-                        if ui.selectable_label(ai_selected && !prepare,if prepare { "Prepare remaining chapter audio" } else { "AI narration" }).clicked() { self.select_audio_source(false); }
-                        if self.state.scripture_translation.audio(&self.library,&focused.chapter_id).is_some() && ui.selectable_label(!ai_selected,"Recorded audio").clicked() { self.select_audio_source(true); }
-                    }
-                    if (self.audio_chapter.is_some() || self.narration.has_session()) && ui.button("Stop audio").clicked() { self.stop_audio(); }
-                    let available = self.audio_available(&focused.chapter_id);
+                    let available = self.library.audio(&focused.chapter_id);
                     if ui
-                        .add_enabled_ui(available, |ui| {
+                        .add_enabled_ui(available.is_some(), |ui| {
                             icons::button(
                                 ui,
-                                if self.audio_control_playing(&focused.chapter_id)
+                                if self.playing
                                     && self.audio_chapter.as_deref() == Some(&focused.chapter_id)
                                 {
                                     icons::Icon::Pause
@@ -254,7 +246,11 @@ impl Desktop {
                             )
                         })
                         .inner
-                        .on_hover_text(self.audio_label())
+                        .on_hover_text(if focused.corpus == Corpus::Scripture {
+                            "Play or pause WEB chapter audio"
+                        } else {
+                            "Play or pause chapter audio"
+                        })
                         .clicked()
                     {
                         self.play_audio(&focused.chapter_id);

@@ -3,7 +3,7 @@ use axum::{
     body::Body,
     extract::{Path, State},
     http::{HeaderMap, Method, StatusCode, Uri},
-    response::{IntoResponse, Redirect, Response},
+    response::{IntoResponse, Response},
     routing::get,
     Router,
 };
@@ -20,9 +20,6 @@ pub fn router<S: Clone + Send + Sync + 'static>(root: PathBuf) -> Router<S> {
         .route("/church-fathers-preview/chapters/{file}", get(chapter))
         .route("/christian-classics-text/{file}", get(preview))
         .route("/christian-classics-text/chapters/{file}", get(chapter))
-        .route("/audio/WEBD_AT/{file}", get(original_audio))
-        .route("/audio/msb/{file}", get(msb_audio))
-        .route("/audio/continuous/{file}", get(continuous_audio))
         .route("/cross-canon-sw-release-test.js", get(service_worker_test))
         .with_state(root)
 }
@@ -151,101 +148,6 @@ async fn chapter(
     )
     .await
 }
-async fn original_audio(
-    State(root): State<PathBuf>,
-    Path(file): Path<String>,
-    method: Method,
-    headers: HeaderMap,
-) -> Response {
-    if !file
-        .strip_suffix(".mp3")
-        .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
-    {
-        return not_found();
-    }
-    serve_file(
-        root.join("storage/audio/WEBD_AT"),
-        &file,
-        "audio/mpeg",
-        "public, max-age=86400",
-        &method,
-        &headers,
-        Some(false),
-    )
-    .await
-}
-// Local development uses unchanged publisher recordings. Releases exclude audio
-// storage; missing copies redirect to the same MSB source.
-async fn msb_audio(
-    State(root): State<PathBuf>,
-    Path(file): Path<String>,
-    method: Method,
-    headers: HeaderMap,
-) -> Response {
-    if !file
-        .strip_prefix("MSB_")
-        .and_then(|s| s.strip_suffix("_D.mp3"))
-        .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
-    {
-        return not_found();
-    }
-    let directory = root.join("storage/audio/MSB");
-    if matches!(fs::try_exists(directory.join(&file)).await, Ok(false)) {
-        let mut response =
-            Redirect::temporary(&format!("https://openbible.com/audio/msb/{file}")).into_response();
-        response
-            .headers_mut()
-            .insert("cache-control", "no-store".parse().unwrap());
-        return response;
-    }
-    serve_file(
-        directory,
-        &file,
-        "audio/mpeg",
-        "public, max-age=86400",
-        &method,
-        &headers,
-        Some(false),
-    )
-    .await
-}
-async fn continuous_audio(
-    State(root): State<PathBuf>,
-    Path(file): Path<String>,
-    method: Method,
-    headers: HeaderMap,
-) -> Response {
-    let valid = file
-        .strip_suffix(".m4a")
-        .and_then(|s| s.rsplit_once('-'))
-        .is_some_and(|(name, hash)| {
-            let group = name
-                .strip_prefix("bible-")
-                .or_else(|| name.strip_prefix("fathers-"));
-            group.is_some_and(|s| {
-                !s.is_empty()
-                    && s.bytes()
-                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            }) && hash.len() == 16
-                && hash
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        });
-    if !valid {
-        return not_found();
-    }
-    serve_file(
-        root.join("storage/audio/continuous"),
-        &file,
-        "audio/mp4",
-        IMMUTABLE,
-        &method,
-        &headers,
-        Some(true),
-    )
-    .await
-}
-
 /// None means an invalid or unsatisfiable single byte range.
 fn byte_range(header: &str, size: u64) -> Option<(u64, u64)> {
     if size == 0 {
@@ -416,23 +318,11 @@ mod tests {
     async fn existing_resource_contracts() {
         let root =
             std::env::temp_dir().join(format!("cross-canon-resources-{}", std::process::id()));
-        for directory in [
-            "scripture-cache",
-            "public/church-fathers-preview/chapters",
-            "storage/audio/WEBD_AT",
-            "storage/audio/MSB",
-            "storage/audio/continuous",
-        ] {
+        for directory in ["scripture-cache", "public/church-fathers-preview/chapters"] {
             fs::create_dir_all(root.join(directory)).await.unwrap();
         }
         for (path, data) in [
-            (
-                "storage/audio/continuous/bible-test-0123456789abcdef.m4a",
-                b"0123456789".as_slice(),
-            ),
-            ("storage/audio/WEBD_AT/test.mp3", b"0123456789"),
-            ("storage/audio/MSB/MSB_01_Gen_001_D.mp3", b"0123456789"),
-            ("scripture-cache/0123456789abcdef.json", b"{}"),
+            ("scripture-cache/0123456789abcdef.json", b"{}".as_slice()),
             ("scripture-cache/0123456789abcdef.json.gz", b"compressed"),
             ("public/church-fathers-preview/books.json", b"{}"),
             ("public/church-fathers-preview/chapters/test.json", b"{}"),
@@ -440,94 +330,6 @@ mod tests {
             fs::write(root.join(path), data).await.unwrap();
         }
         let app = router::<()>(root.clone());
-        for method in ["GET", "HEAD"] {
-            let response = app
-                .clone()
-                .oneshot(
-                    Request::builder()
-                        .method(method)
-                        .uri("/audio/msb/MSB_01_Gen_001_D.mp3")
-                        .header("range", "bytes=3-5")
-                        .body(Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            assert_eq!(response.status(), 206);
-            assert_eq!(response.headers()["content-length"], "3");
-            assert_eq!(response.headers()["content-range"], "bytes 3-5/10");
-            let bytes = response.into_body().collect().await.unwrap().to_bytes();
-            assert_eq!(
-                bytes.as_ref(),
-                if method == "HEAD" {
-                    b"".as_slice()
-                } else {
-                    b"345".as_slice()
-                }
-            );
-        }
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/audio/msb/MSB_01_Gen_002_D.mp3")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), 307);
-        assert_eq!(
-            response.headers()["location"],
-            "https://openbible.com/audio/msb/MSB_01_Gen_002_D.mp3"
-        );
-        assert_eq!(response.headers()["cache-control"], "no-store");
-        for (range, expected, text) in [
-            ("bytes=3-5", 206, "345"),
-            ("bytes=-2", 206, "89"),
-            ("bytes=8-99", 206, "89"),
-            ("bytes=8-", 206, "89"),
-            ("bytes=4-2", 416, ""),
-            ("bytes=10-", 416, ""),
-            ("bytes=-0", 416, ""),
-            ("bytes=0-1,3-4", 416, ""),
-        ] {
-            let r = app
-                .clone()
-                .oneshot(
-                    Request::builder()
-                        .uri("/audio/continuous/bible-test-0123456789abcdef.m4a")
-                        .header("range", range)
-                        .body(Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            assert_eq!(r.status().as_u16(), expected, "{range}");
-            assert_eq!(r.headers()["x-cross-canon-resource"], "rust");
-            if expected == 416 {
-                assert_eq!(r.headers()["content-range"], "bytes */10");
-            }
-            assert_eq!(r.into_body().collect().await.unwrap().to_bytes(), text);
-        }
-        for method in ["GET", "HEAD"] {
-            let r = app
-                .clone()
-                .oneshot(
-                    Request::builder()
-                        .method(method)
-                        .uri("/audio/WEBD_AT/test.mp3")
-                        .header("range", "bytes=invalid")
-                        .body(Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            assert_eq!(r.status(), 200);
-            assert_eq!(r.headers()["content-length"], "10");
-            let body = r.into_body().collect().await.unwrap().to_bytes();
-            assert_eq!(body.len(), if method == "HEAD" { 0 } else { 10 });
-        }
         for (accept, body, compressed) in [
             ("gzip", "compressed", true),
             ("gzip;q=0, identity", "{}", false),

@@ -1,4 +1,5 @@
 mod accounts;
+mod audio;
 mod browser;
 mod classics;
 mod compat;
@@ -67,25 +68,22 @@ fn internal(error: impl std::fmt::Display) -> ApiError {
 
 pub fn router(state: Arc<AppState>) -> Router {
     let root = state.engine.library.root.clone();
-    let state_library = state.engine.library.clone();
+    let resources = resources::router(root.clone()).merge(audio::router(&root));
     let compatibility = compat::router(state.clone());
     let api = Router::new()
-        .nest(
-            "/r/api/resources",
-            resources::router(state.engine.library.root.clone()),
-        )
         .route("/r/api", get(health))
         .route("/r/api/health", get(health))
         .route("/r/api/books", get(books))
         .route("/r/api/search", post(search))
+        .with_state(state)
+        .nest("/r/api/resources", resources.clone())
         .layer(DefaultBodyLimit::max(16 * 1024))
-        .layer(CorsLayer::permissive())
-        .with_state(state);
+        .layer(CorsLayer::permissive());
     Router::new()
         .merge(api)
         .merge(compatibility)
-        .merge(accounts::router(root.clone(), state_library))
-        .merge(resources::router(root.clone()))
+        .merge(accounts::router(root.clone()))
+        .merge(resources)
         .merge(browser::router(root))
         .fallback(|| async {
             (

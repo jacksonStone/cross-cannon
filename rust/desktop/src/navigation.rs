@@ -52,7 +52,6 @@ impl Desktop {
         if self.state.scripture_translation == translation {
             return;
         }
-        if self.narration.has_session() { self.stop_audio(); }
         self.state.scripture_translation = translation;
         self.scroll_target = Some(self.state.location_passage_id.clone());
         self.account.persist_now = true;
@@ -72,26 +71,6 @@ impl Desktop {
     }
 
     pub(super) fn play_audio(&mut self, chapter_id: &str) {
-        if self.narration_selected(chapter_id) {
-            let version = self.narration_version(chapter_id);
-            if self.audio_chapter.as_deref() == Some(chapter_id) && !self.narration.waiting() && self.narration.active {
-                if self.playing || self.audio_loading || !self.narration.retry_build() {
-                    let _ = self.audio_tx.send(audio::Command::Toggle);
-                }
-                return;
-            }
-            if self.audio_chapter.as_deref().is_some_and(|id| id != chapter_id) { self.stop_audio_for_narration_chapter(chapter_id); }
-            if let Some(plan) = self.narration.play(chapter_id,version) {
-                self.narration.active = true; self.audio_private = true; self.audio_loading = true;
-                let _ = self.audio_tx.send(audio::Command::Play(plan));
-            }
-            self.audio_chapter = Some(chapter_id.into());
-            self.message = if self.narration.waiting_to_play() { "Preparing chapter audio…" } else { "AI narration paused" }.into();
-            return;
-        }
-        if self.audio_private || self.narration.has_session() {
-            self.stop_audio();
-        }
         let translation = self.state.scripture_translation;
         if self.audio_chapter.as_deref() == Some(chapter_id) {
             let _ = self.audio_tx.send(audio::Command::Toggle);
@@ -128,9 +107,7 @@ impl Desktop {
                 .send(audio::Command::Play(audio::PlaybackPlan {
                     chapters,
                     index,
-                    private_token: None,
                 }));
-            self.audio_private = false;
             self.audio_chapter = Some(chapter_id.to_owned());
             self.message = "Loading audio…".into();
         }
@@ -387,7 +364,7 @@ mod tests {
         };
         assert_eq!(
             plan.chapters[plan.index].audio.url,
-            "https://openbible.com/audio/msb/MSB_43_Jhn_003_D.mp3"
+            "https://www.crosscanon.com/audio/msb/MSB_43_Jhn_003_D.mp3"
         );
 
         app.playing = false;
@@ -412,7 +389,7 @@ mod tests {
         );
         assert_eq!(
             plan.chapters[plan.index].audio.url,
-            library.audio("anf09:xii.iv.i").unwrap().url
+            "https://www.crosscanon.com/audio/source/www.biblicalaudio.com/audio/music/CLEMENS/Clemens-01%7E03.mp3"
         );
     }
     #[test]

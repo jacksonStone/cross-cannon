@@ -95,6 +95,24 @@ fn local_path(root: &Path, directory: Option<&Path>, url: &str) -> Option<PathBu
         .filter(|p| nonempty(p))
 }
 
+// Keep publisher URLs as offline identities. Only the network destination changes.
+fn network_url(url: &str) -> String {
+    if let Some(file) = url.strip_prefix("https://openbible.com/audio/msb/") {
+        format!("https://www.crosscanon.com/audio/msb/{file}")
+    } else if url.starts_with("https://archive.org/")
+        || url.starts_with("https://www.biblicalaudio.com/")
+    {
+        format!(
+            "https://www.crosscanon.com/audio/source/{}",
+            &url["https://".len()..]
+        )
+    } else if url.starts_with('/') {
+        format!("https://www.crosscanon.com{url}")
+    } else {
+        url.to_owned()
+    }
+}
+
 /// Resolve shared recordings once per playback plan. A later plan rechecks files.
 pub(super) struct PlaybackSources {
     root: Option<PathBuf>,
@@ -127,10 +145,8 @@ impl PlaybackSources {
         };
         let value = if let Some(path) = bundled.or_else(downloaded) {
             path.to_string_lossy().into_owned()
-        } else if url.starts_with('/') {
-            format!("https://www.crosscanon.com{url}")
         } else {
-            url.to_owned()
+            network_url(url)
         };
         self.resolved.insert(url.into(), value.clone());
         value
@@ -319,12 +335,7 @@ fn download(
     cancel: &AtomicBool,
     mut progress: impl FnMut(u64),
 ) -> Result<bool> {
-    let url = if url.starts_with('/') {
-        format!("https://www.crosscanon.com{url}")
-    } else {
-        url.into()
-    };
-    let mut response = client.get(url).send()?.error_for_status()?;
+    let mut response = client.get(network_url(url)).send()?.error_for_status()?;
     if let Some(content_type) = response.headers().get(reqwest::header::CONTENT_TYPE) {
         let kind = content_type
             .to_str()?
