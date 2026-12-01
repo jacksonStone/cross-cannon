@@ -334,7 +334,7 @@ impl Jobs {
         if destination.exists() {
             let existing =
                 chapter_audio::inspect_part(&destination).map_err(|_| Failure::unavailable())?;
-            if existing.bytes == bytes && existing.pcm_bytes == pcm {
+            if existing.pcm_bytes == pcm {
                 state.publish_audio(&r.chapter,&destination).await?;
                 publish_index(r,r.units.len(),true)?;
                 return Ok(());

@@ -6,6 +6,7 @@ mod chapter_audio;
 mod jobs;
 mod provider;
 mod storage;
+mod mp3;
 mod published;
 #[cfg(test)]
 mod test_inputs;
@@ -139,7 +140,7 @@ impl Service {
                 && !path.starts_with(root.join("scripture-cache")),
             "Narration cache must be private"
         );
-        let cache = Cache::open(
+        let cache = Cache::open_mp3(
             path,
             Limits {
                 daily_characters: setting(

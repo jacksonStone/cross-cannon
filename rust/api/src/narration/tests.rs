@@ -2579,3 +2579,6 @@ async fn existing_saved_reads_revalidate_owner_settings_edition_and_current_text
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     task.abort();
 }
+
+#[path = "mp3_job_test.rs"]
+mod mp3_job_test;

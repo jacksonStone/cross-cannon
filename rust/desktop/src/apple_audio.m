@@ -277,7 +277,7 @@ static void emit(NSDictionary *event) {
         NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
         NSNumber *size; [temporary getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
         BOOL valid = !error && http.statusCode == 200 && [http.MIMEType hasPrefix:@"audio/"] && size.unsignedLongLongValue > 44 && size.unsignedLongLongValue <= (completedChapter ? 512ULL : 16ULL) * 1024 * 1024;
-        NSURL *file = valid ? [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:[NSString stringWithFormat:@"cc-private-narration-%@.wav",NSUUID.UUID.UUIDString]] : nil;
+        NSURL *file = valid ? [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:[NSString stringWithFormat:@"cc-private-narration-%@.%@",NSUUID.UUID.UUIDString,[http.MIMEType isEqual:@"audio/mpeg"] ? @"mp3" : @"wav"]] : nil;
         if (valid) valid = [NSFileManager.defaultManager moveItemAtURL:temporary toURL:file error:nil];
         dispatch_async(dispatch_get_main_queue(), ^{
             CrossCanonAudio *self = weak;

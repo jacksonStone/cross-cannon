@@ -82,6 +82,7 @@ pub(super) struct Limits {
 type ClipResult = Result<Arc<Vec<u8>>, Failure>;
 type Flight = watch::Receiver<Option<ClipResult>>;
 pub(super) struct Cache {
+    mp3: bool,
     root: PathBuf,
     db: Mutex<Connection>,
     // Held before db for every disk mutation; bytes cover in-flight clips.
@@ -92,7 +93,15 @@ pub(super) struct Cache {
     flights: Mutex<HashMap<String, Flight>>,
 }
 impl Cache {
+    #[cfg(test)]
     pub fn open(root: PathBuf, limits: Limits) -> anyhow::Result<Arc<Self>> {
+        Self::open_format(root,limits,false)
+    }
+    pub fn open_mp3(root: PathBuf, limits: Limits) -> anyhow::Result<Arc<Self>> {
+        anyhow::ensure!(std::process::Command::new("lame").arg("--version").output()?.status.success(),"MP3 encoder unavailable");
+        Self::open_format(root,limits,true)
+    }
+    fn open_format(root: PathBuf, limits: Limits, mp3:bool) -> anyhow::Result<Arc<Self>> {
         anyhow::ensure!(
             root.is_absolute()
                 && limits.max_disk_bytes >= MAX_CLIP_BYTES
@@ -132,6 +141,7 @@ impl Cache {
             CREATE TABLE IF NOT EXISTS canceled_chapter_intents (id TEXT NOT NULL, intent TEXT NOT NULL, PRIMARY KEY(id,intent));")?;
         Ok(Arc::new(Self {
             root,
+            mp3,
             db: Mutex::new(db),
             reserved_bytes: Mutex::new(0),
             _lock: lock,
@@ -231,8 +241,9 @@ impl Cache {
                 if meta.len() > MAX_CLIP_BYTES || meta.len() < 46 {
                     return Err(Failure::unavailable());
                 }
+                if self.mp3 && super::chapter_audio::inspect_part(&path).is_err() {return Err(Failure::unavailable());}
                 let bytes = fs::read(path).map_err(|_| Failure::unavailable())?;
-                if !valid_wav(&bytes) {
+                if !self.mp3 && !valid_wav(&bytes) {
                     return Err(Failure::unavailable());
                 }
                 Ok(Some(Arc::new(bytes)))
@@ -244,17 +255,23 @@ impl Cache {
         self.read(id)
     }
     pub(super) fn unit_path(&self, id: &str) -> Result<PathBuf, Failure> {
-        self.audio_path(id, "wav")
+        self.audio_path(id, if self.mp3 {"mp3"} else {"wav"})
     }
     /// Assembled files have a separate namespace; old unit identities stay valid.
     pub(super) fn chapter_path(&self, id: &str) -> Result<PathBuf, Failure> {
-        self.audio_path(id, "chapter.wav")
+        self.audio_path(id, if self.mp3 {"chapter.mp3"} else {"chapter.wav"})
     }
     fn audio_path(&self, id: &str, suffix: &str) -> Result<PathBuf, Failure> {
         if !valid_id(id) {
             return Err(Failure::missing());
         }
         let path = self.root.join(format!("{id}.{suffix}"));
+        if self.mp3 && !path.try_exists().map_err(|_| Failure::unavailable())? {
+            let legacy = path.with_extension("wav");
+            if legacy.try_exists().map_err(|_| Failure::unavailable())? {
+                super::mp3::import_wav(&legacy, &path).map_err(|_| Failure::unavailable())?;
+            }
+        }
         match fs::symlink_metadata(&path) {
             Ok(meta) if !meta.is_file() || meta.file_type().is_symlink() => {
                 Err(Failure::unavailable())
@@ -511,8 +528,9 @@ impl Cache {
             return Err(Failure::capacity());
         }
         let scratch = self.root.join(format!("{id}.partial"));
-        let final_path = self.root.join(format!("{id}.wav"));
+        let final_path = self.unit_path(id)?;
         let result = (|| -> std::io::Result<()> {
+            if self.mp3 {return super::mp3::save_unit(&final_path,&bytes[44..]);}
             let mut file = private_file(&scratch, true)?;
             file.write_all(bytes)?;
             file.sync_all()?;

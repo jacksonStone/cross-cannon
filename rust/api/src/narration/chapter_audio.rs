@@ -87,7 +87,8 @@ fn open_part(path: &Path) -> io::Result<File> {
 
 /// Validate one canonical 24kHz mono PCM16 WAV without loading its audio.
 pub fn inspect_part(path: &Path) -> io::Result<AudioMetadata> {
-    inspect(&mut open_part(path)?)
+    let mut file = open_part(path)?;
+    if path.extension().is_some_and(|s| s=="mp3"){ super::mp3::inspect(&mut file) } else { inspect(&mut file) }
 }
 
 /// Inspect all units and compute the one-header chapter size before reserving it.
@@ -103,14 +104,14 @@ pub fn inspect_parts(parts: &[PathBuf], max_bytes: u64) -> io::Result<AudioMetad
     metadata(pcm_bytes, max_bytes)
 }
 
-struct Scratch(PathBuf);
+pub(super) struct Scratch(pub(super) PathBuf);
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
     }
 }
 
-fn scratch(destination: &Path) -> io::Result<(Scratch, File)> {
+pub(super) fn scratch(destination: &Path) -> io::Result<(Scratch, File)> {
     let parent = destination
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -180,6 +181,7 @@ pub fn assemble(
         Err(error) => return Err(error),
     }
     check_cancelled(&cancelled)?;
+    if destination.extension().is_some_and(|s| s=="mp3"){return super::mp3::assemble(parts,destination,info.samples,cancelled);}
     let (scratch, mut output) = scratch(destination)?;
     output.write_all(&header(info.pcm_bytes))?;
     let mut buffer = [0; BUFFER_BYTES];

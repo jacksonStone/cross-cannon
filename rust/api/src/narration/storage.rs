@@ -36,7 +36,7 @@ impl Storage {
         let file = tokio::fs::File::open(path).await.map_err(|_| Failure::missing())?;
         let url = self.bucket.put_object(auth, &key).sign(ttl);
         let result = self.client.put(url).header("content-length", bytes)
-            .header("content-type","audio/wav").header("cache-control","private, no-store")
+            .header("content-type","audio/mpeg").header("cache-control","private, no-store")
             .header("if-none-match","*")
             .body(reqwest::Body::from(file))
             .send().await.map_err(|_| Failure::unavailable())?;
@@ -56,4 +56,9 @@ impl Storage {
 
 pub(super) fn work_slug(work: &str) -> String {
     work.split(|c: char| !c.is_alphanumeric()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-").to_lowercase()
+}
+
+#[cfg(test)]
+pub(super) fn fixture(bucket:Bucket,credentials:Credentials) -> Storage {
+ Storage {bucket, credentials, client:reqwest::Client::new()}
 }

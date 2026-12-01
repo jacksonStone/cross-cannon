@@ -24,10 +24,10 @@ struct Index {
 impl Index {
     fn insert(&mut self, recording: Recording) {
         for id in &recording.units {
-            self.keys.insert(id.clone(),format!("audio/{}/{}.wav",recording.work,id));
+            self.keys.insert(id.clone(),format!("audio/{}/{}.mp3",recording.work,id));
         }
         if let Some(id) = &recording.complete {
-            self.keys.insert(id.clone(),format!("audio/{}/{}.chapter.wav",recording.work,id));
+            self.keys.insert(id.clone(),format!("audio/{}/{}.chapter.mp3",recording.work,id));
         }
         self.chapters.insert((recording.chapter.clone(),recording.version.clone()),recording);
     }
@@ -90,4 +90,9 @@ async fn media(State(s):State<Arc<Published>>,Path(id):Path<String>,method:Metho
     let mut response=Redirect::temporary(url.as_str()).into_response();
     response.headers_mut().insert("cache-control","private, no-store".parse().unwrap());
     response
+}
+
+#[cfg(test)]
+pub(super) fn fixture(path:PathBuf, signer:(Bucket,Credentials)) -> Arc<Published> {
+ Arc::new(Published{dir:Some(path),index:Default::default(),signer:Some(signer)})
 }
