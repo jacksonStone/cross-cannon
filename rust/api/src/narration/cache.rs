@@ -588,8 +588,14 @@ impl Cache {
                                 provider::ProviderError::TranscriptMismatch,
                             ));
                         }
-                        cache.save(&id, &audio.wav, &audio.usage)?;
-                        Ok(Arc::new(audio.wav))
+                        let output_cache = cache.clone();
+                        let clip = id.clone();
+                        tokio::task::spawn_blocking(move || {
+                            output_cache.save(&clip, &audio.wav, &audio.usage)?;
+                            Ok(Arc::new(audio.wav))
+                        })
+                        .await
+                        .map_err(|_| Failure::unavailable())?
                     }
                     .await;
                     drop(reservation);
