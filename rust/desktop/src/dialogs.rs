@@ -1740,7 +1740,12 @@ impl Desktop {
             });
             self.update_canon(canon);
             let mut original = self.state.original;
-            if ui.checkbox(&mut original, "Original Early Christian text").changed() { self.set_original_view(original); }
+            if ui
+                .checkbox(&mut original, "Original Early Christian text")
+                .changed()
+            {
+                self.set_original_view(original);
+            }
             if control(ui, "Offline audio…").clicked() {
                 self.dialog = Some(Dialog::Downloads);
             }

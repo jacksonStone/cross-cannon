@@ -4,10 +4,10 @@ mod cache;
 mod catalog;
 mod chapter_audio;
 mod jobs;
-mod provider;
-mod storage;
 mod mp3;
+mod provider;
 mod published;
+mod storage;
 #[cfg(test)]
 mod test_inputs;
 #[cfg(test)]
@@ -113,7 +113,10 @@ struct Service {
     jobs: Arc<jobs::Jobs>,
 }
 impl Service {
-    fn from_env(root: &Path,published: Option<Arc<published::Published>>) -> anyhow::Result<Option<Arc<Self>>> {
+    fn from_env(
+        root: &Path,
+        published: Option<Arc<published::Published>>,
+    ) -> anyhow::Result<Option<Arc<Self>>> {
         let Some(key) = configured_provider_key(|name| std::env::var(name).ok())? else {
             return Ok(None);
         };
@@ -217,9 +220,12 @@ struct Routes {
     service: Option<Arc<Service>>,
 }
 pub(super) fn router(accounts: Arc<Accounts>, root: PathBuf, library: Arc<Library>) -> Router {
-    let published = published::Published::open().map(Arc::new).map_err(|e| tracing::error!("Could not open published recordings: {e}")).ok();
+    let published = published::Published::open()
+        .map(Arc::new)
+        .map_err(|e| tracing::error!("Could not open published recordings: {e}"))
+        .ok();
     let public = published.clone().map(|p| p.router()).unwrap_or_default();
-    let service = match Service::from_env(&root,published) {
+    let service = match Service::from_env(&root, published) {
         Ok(s) => s,
         Err(_) => {
             tracing::error!("AI narration configuration unavailable; feature disabled");
@@ -231,7 +237,8 @@ pub(super) fn router(accounts: Arc<Accounts>, root: PathBuf, library: Arc<Librar
         root,
         library,
         service,
-    })).merge(public)
+    }))
+    .merge(public)
 }
 fn routes(state: Arc<Routes>) -> Router {
     Router::new()
@@ -400,8 +407,11 @@ async fn plan(State(state): State<Arc<Routes>>, request: Request) -> Result<Resp
         .map_err(IntoResponse::into_response)?;
     let following_state = state.clone();
     let current = job.clone();
-    let following = tokio::task::spawn_blocking(move || following_chapters(&following_state, &current))
-        .await.map_err(|_| Failure::unavailable().into_response())?.map_err(IntoResponse::into_response)?;
+    let following =
+        tokio::task::spawn_blocking(move || following_chapters(&following_state, &current))
+            .await
+            .map_err(|_| Failure::unavailable().into_response())?
+            .map_err(IntoResponse::into_response)?;
     let units=descriptors.iter().enumerate().map(|(i,(id,_))|json!({"id":id,"url":format!("/api/narration/audio/{id}"),"title":format!("{} · {} of {}",resolved.title,i+1,descriptors.len())})).collect::<Vec<_>>();
     Ok(with_cookie(
         Json(json!({"chapterId":resolved.chapter_id,"version":resolved.version,"units":units,"savedPrefix":saved_prefix,"followingChapters":following,"job":{"id":job.id,"startUrl":format!("/api/narration/jobs/{}/start",job.id),"cancelUrl":format!("/api/narration/jobs/{}/cancel",job.id),"statusUrl":format!("/api/narration/jobs/{}",job.id)},"completedChapter":service.jobs.completed(&job)}))
@@ -411,24 +421,60 @@ async fn plan(State(state): State<Arc<Routes>>, request: Request) -> Result<Resp
 }
 /// Queue only contiguous saved chapters of this work and edition. A boundary
 /// never reserves synthesis allowance or creates a job for the next chapter.
-fn following_chapters(state: &Routes, current: &jobs::Record) -> Result<Vec<serde_json::Value>, Failure> {
+fn following_chapters(
+    state: &Routes,
+    current: &jobs::Record,
+) -> Result<Vec<serde_json::Value>, Failure> {
     let service = state.service.as_ref().ok_or_else(Failure::unavailable)?;
-    let (book, _) = state.library.chapter(&current.chapter).ok_or_else(Failure::missing)?;
+    let (book, _) = state
+        .library
+        .chapter(&current.chapter)
+        .ok_or_else(Failure::missing)?;
     let mut saved = std::collections::HashMap::new();
     for (_, record) in service.cache.job_all()? {
         let r: jobs::Record = serde_json::from_str(&record).map_err(|_| Failure::unavailable())?;
         if r.state == "complete" && r.account == current.account && r.version == current.version {
-            saved.entry(r.chapter.clone()).or_insert_with(std::collections::HashMap::new).insert(r.id.clone(),r);
+            saved
+                .entry(r.chapter.clone())
+                .or_insert_with(std::collections::HashMap::new)
+                .insert(r.id.clone(), r);
         }
     }
     let mut following = Vec::new();
-    for chapter in book.chapters.iter().skip_while(|c| c.id != current.chapter).skip(1) {
-        let Some(candidates) = saved.get(&chapter.id) else { break };
-        let Ok(resolved) = catalog::resolve(&state.root,&state.library,&chapter.id,&current.version) else { break };
-        let ids = resolved.units.iter().enumerate().map(|(i,text)| clip_id(&current.account,
-            &resolved.chapter_id,&resolved.version,i,&resolved.edition_identity,text,&service.settings)).collect::<Vec<_>>();
-        let id = jobs::Jobs::identity(&current.account,&resolved,&ids);
-        let Some(mut unit) = candidates.get(&id).and_then(|r| service.jobs.completed(r)) else { break };
+    for chapter in book
+        .chapters
+        .iter()
+        .skip_while(|c| c.id != current.chapter)
+        .skip(1)
+    {
+        let Some(candidates) = saved.get(&chapter.id) else {
+            break;
+        };
+        let Ok(resolved) =
+            catalog::resolve(&state.root, &state.library, &chapter.id, &current.version)
+        else {
+            break;
+        };
+        let ids = resolved
+            .units
+            .iter()
+            .enumerate()
+            .map(|(i, text)| {
+                clip_id(
+                    &current.account,
+                    &resolved.chapter_id,
+                    &resolved.version,
+                    i,
+                    &resolved.edition_identity,
+                    text,
+                    &service.settings,
+                )
+            })
+            .collect::<Vec<_>>();
+        let id = jobs::Jobs::identity(&current.account, &resolved, &ids);
+        let Some(mut unit) = candidates.get(&id).and_then(|r| service.jobs.completed(r)) else {
+            break;
+        };
         unit["chapterId"] = json!(chapter.id);
         following.push(unit);
     }
@@ -436,13 +482,31 @@ fn following_chapters(state: &Routes, current: &jobs::Record) -> Result<Vec<serd
 }
 impl Routes {
     async fn publish_audio(&self, chapter: &str, path: &Path) -> Result<Option<String>, Failure> {
-        let Some(store) = self.service.as_ref().and_then(|s| s.storage.as_ref()) else { return Ok(None); };
+        let Some(store) = self.service.as_ref().and_then(|s| s.storage.as_ref()) else {
+            return Ok(None);
+        };
         let (book, _) = self.library.chapter(chapter).ok_or_else(Failure::missing)?;
         store.publish(&book.title, path).await.map(Some)
     }
-    async fn media_redirect(&self, chapter: &str, path: &Path, method: &axum::http::Method) -> Result<Option<Response>, Response> {
-        let key = self.publish_audio(chapter,path).await.map_err(IntoResponse::into_response)?;
-        Ok(key.map(|k| self.service.as_ref().unwrap().storage.as_ref().unwrap().redirect(&k,method)))
+    async fn media_redirect(
+        &self,
+        chapter: &str,
+        path: &Path,
+        method: &axum::http::Method,
+    ) -> Result<Option<Response>, Response> {
+        let key = self
+            .publish_audio(chapter, path)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        Ok(key.map(|k| {
+            self.service
+                .as_ref()
+                .unwrap()
+                .storage
+                .as_ref()
+                .unwrap()
+                .redirect(&k, method)
+        }))
     }
 }
 async fn audio(
@@ -454,10 +518,13 @@ async fn audio(
     let (owner, cookie) = owner(&state, &headers, false).await?;
     let service = state.service.as_ref().unwrap().clone();
     let (chapter_id, text) = current_unit(&state, &service, &id, &hash(owner.as_bytes())).await?;
-    let path = service.cache.unit_path(&id).map_err(IntoResponse::into_response)?;
+    let path = service
+        .cache
+        .unit_path(&id)
+        .map_err(IntoResponse::into_response)?;
     if service.storage.is_some() && chapter_audio::inspect_part(&path).is_ok() {
-        if let Some(response) = state.media_redirect(&chapter_id,&path,&method).await? {
-            return Ok(with_cookie(response,cookie));
+        if let Some(response) = state.media_redirect(&chapter_id, &path, &method).await? {
+            return Ok(with_cookie(response, cookie));
         }
     }
     let bytes = if let Some(bytes) = service
@@ -479,8 +546,8 @@ async fn audio(
             .await
             .map_err(IntoResponse::into_response)?
     };
-    if let Some(response) = state.media_redirect(&chapter_id,&path,&method).await? {
-        return Ok(with_cookie(response,cookie));
+    if let Some(response) = state.media_redirect(&chapter_id, &path, &method).await? {
+        return Ok(with_cookie(response, cookie));
     }
     Ok(with_cookie(
         (
@@ -499,7 +566,7 @@ async fn current_unit(
     service: &Service,
     id: &str,
     account: &str,
-) -> Result<(String,String), Response> {
+) -> Result<(String, String), Response> {
     let slot = service
         .resolution_slots
         .clone()
@@ -565,8 +632,8 @@ async fn saved_audio(
         .ok()
         .filter(|metadata| metadata.bytes <= cache::MAX_CLIP_BYTES)
         .ok_or_else(saved_missing)?;
-    if let Some(response) = state.media_redirect(&chapter,&path,&method).await? {
-        return Ok(with_cookie(response,cookie));
+    if let Some(response) = state.media_redirect(&chapter, &path, &method).await? {
+        return Ok(with_cookie(response, cookie));
     }
     ranged_audio_file(path, metadata, &headers, cookie, saved_missing).await
 }
@@ -726,8 +793,8 @@ async fn chapter_audio_response(
         .map_err(IntoResponse::into_response)?;
     let metadata =
         chapter_audio::inspect_part(&path).map_err(|_| Failure::missing().into_response())?;
-    if let Some(response) = state.media_redirect(&r.chapter,&path,&method).await? {
-        return Ok(with_cookie(response,cookie));
+    if let Some(response) = state.media_redirect(&r.chapter, &path, &method).await? {
+        return Ok(with_cookie(response, cookie));
     }
     ranged_audio_file(path, metadata, &headers, cookie, || {
         Failure::missing().into_response()

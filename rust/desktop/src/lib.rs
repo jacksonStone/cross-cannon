@@ -19,8 +19,8 @@ mod downloads;
 mod downloads;
 mod icons;
 mod mobile;
-mod navigation;
 mod narration;
+mod navigation;
 mod note_markdown;
 #[cfg(test)]
 mod performance;
@@ -652,7 +652,15 @@ impl Desktop {
         }
         while let Ok(event) = self.audio_rx.try_recv() {
             match event {
-                audio::Event::Loading => { self.audio_loading = true; self.message = if self.audio_private { "Preparing chapter audio…" } else { "Loading audio…" }.into(); },
+                audio::Event::Loading => {
+                    self.audio_loading = true;
+                    self.message = if self.audio_private {
+                        "Preparing chapter audio…"
+                    } else {
+                        "Loading audio…"
+                    }
+                    .into();
+                }
                 audio::Event::Chapter(chapter) => {
                     let changed = self.audio_chapter.as_deref() != Some(&chapter);
                     let follow = self
@@ -672,9 +680,16 @@ impl Desktop {
                 audio::Event::Playing => {
                     self.playing = true;
                     self.audio_loading = false;
-                    self.message = if self.audio_private { "AI narration".into() } else { String::new() }
+                    self.message = if self.audio_private {
+                        "AI narration".into()
+                    } else {
+                        String::new()
+                    }
                 }
-                audio::Event::Paused => { self.playing = false; self.audio_loading = false; },
+                audio::Event::Paused => {
+                    self.playing = false;
+                    self.audio_loading = false;
+                }
                 audio::Event::Stopped => {
                     self.playing = false;
                     self.audio_loading = false;

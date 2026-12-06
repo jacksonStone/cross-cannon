@@ -95,13 +95,20 @@ pub(super) struct Cache {
 impl Cache {
     #[cfg(test)]
     pub fn open(root: PathBuf, limits: Limits) -> anyhow::Result<Arc<Self>> {
-        Self::open_format(root,limits,false)
+        Self::open_format(root, limits, false)
     }
     pub fn open_mp3(root: PathBuf, limits: Limits) -> anyhow::Result<Arc<Self>> {
-        anyhow::ensure!(std::process::Command::new("lame").arg("--version").output()?.status.success(),"MP3 encoder unavailable");
-        Self::open_format(root,limits,true)
+        anyhow::ensure!(
+            std::process::Command::new("lame")
+                .arg("--version")
+                .output()?
+                .status
+                .success(),
+            "MP3 encoder unavailable"
+        );
+        Self::open_format(root, limits, true)
     }
-    fn open_format(root: PathBuf, limits: Limits, mp3:bool) -> anyhow::Result<Arc<Self>> {
+    fn open_format(root: PathBuf, limits: Limits, mp3: bool) -> anyhow::Result<Arc<Self>> {
         anyhow::ensure!(
             root.is_absolute()
                 && limits.max_disk_bytes >= MAX_CLIP_BYTES
@@ -241,7 +248,9 @@ impl Cache {
                 if meta.len() > MAX_CLIP_BYTES || meta.len() < 46 {
                     return Err(Failure::unavailable());
                 }
-                if self.mp3 && super::chapter_audio::inspect_part(&path).is_err() {return Err(Failure::unavailable());}
+                if self.mp3 && super::chapter_audio::inspect_part(&path).is_err() {
+                    return Err(Failure::unavailable());
+                }
                 let bytes = fs::read(path).map_err(|_| Failure::unavailable())?;
                 if !self.mp3 && !valid_wav(&bytes) {
                     return Err(Failure::unavailable());
@@ -255,11 +264,18 @@ impl Cache {
         self.read(id)
     }
     pub(super) fn unit_path(&self, id: &str) -> Result<PathBuf, Failure> {
-        self.audio_path(id, if self.mp3 {"mp3"} else {"wav"})
+        self.audio_path(id, if self.mp3 { "mp3" } else { "wav" })
     }
     /// Assembled files have a separate namespace; old unit identities stay valid.
     pub(super) fn chapter_path(&self, id: &str) -> Result<PathBuf, Failure> {
-        self.audio_path(id, if self.mp3 {"chapter.mp3"} else {"chapter.wav"})
+        self.audio_path(
+            id,
+            if self.mp3 {
+                "chapter.mp3"
+            } else {
+                "chapter.wav"
+            },
+        )
     }
     fn audio_path(&self, id: &str, suffix: &str) -> Result<PathBuf, Failure> {
         if !valid_id(id) {
@@ -530,7 +546,9 @@ impl Cache {
         let scratch = self.root.join(format!("{id}.partial"));
         let final_path = self.unit_path(id)?;
         let result = (|| -> std::io::Result<()> {
-            if self.mp3 {return super::mp3::save_unit(&final_path,&bytes[44..]);}
+            if self.mp3 {
+                return super::mp3::save_unit(&final_path, &bytes[44..]);
+            }
             let mut file = private_file(&scratch, true)?;
             file.write_all(bytes)?;
             file.sync_all()?;

@@ -6,13 +6,15 @@ struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let counter = NEXT.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+        let counter = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root =
-            std::env::temp_dir().join(format!("cc-chapter-storage-{}-{stamp}-{counter}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "cc-chapter-storage-{}-{stamp}-{counter}",
+            std::process::id()
+        ));
         fs::create_dir_all(&root).unwrap();
         Self(root)
     }

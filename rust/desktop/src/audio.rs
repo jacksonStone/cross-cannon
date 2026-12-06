@@ -212,7 +212,9 @@ pub fn start(
                 }
             }
             Ok(Command::Toggle) => unsafe { cross_canon_audio_command(0) },
-            Ok(Command::Stop | Command::StopForNarrationChapter(_)) => unsafe { cross_canon_audio_command(1) },
+            Ok(Command::Stop | Command::StopForNarrationChapter(_)) => unsafe {
+                cross_canon_audio_command(1)
+            },
             Ok(Command::Wake) => {}
             Err(_) => break,
         }

@@ -281,7 +281,7 @@ pub(super) struct Narration {
     context: egui::Context,
     pub enabled: bool,
     recordings_checked: Option<Instant>,
-    recordings: std::collections::HashMap<(String,String),PublishedRecording>,
+    recordings: std::collections::HashMap<(String, String), PublishedRecording>,
     source_choice: Option<SourceChoice>,
     saved_count: Option<usize>,
     playback_context: Option<(String, String)>,
@@ -356,7 +356,10 @@ impl Narration {
             } else {
                 ""
             };
-            return Some(format!("Saved audio · {saved} of {} batches{suffix}", self.known_total));
+            return Some(format!(
+                "Saved audio · {saved} of {} batches{suffix}",
+                self.known_total
+            ));
         }
         if let Some(progress) = &self.progress {
             if progress.state == BuildState::Complete && self.failed {
@@ -373,15 +376,19 @@ impl Narration {
         Some("Preparing chapter audio…".into())
     }
     fn choice(&self, chapter: &str, version: &str) -> Option<bool> {
-        self.source_choice.as_ref()
+        self.source_choice
+            .as_ref()
             .filter(|choice| choice.chapter == chapter && choice.version == version)
             .map(|choice| choice.recorded)
     }
     pub fn needs_preparation(&self) -> bool {
-        self.saved_count.is_some_and(|saved| saved < self.known_total)
+        self.saved_count
+            .is_some_and(|saved| saved < self.known_total)
     }
     fn matches_context(&self, chapter: &str, version: &str) -> bool {
-        self.playback_context.as_ref().is_some_and(|(c, v)| c == chapter && v == version)
+        self.playback_context
+            .as_ref()
+            .is_some_and(|(c, v)| c == chapter && v == version)
     }
     pub fn waiting(&self) -> bool {
         self.pending.is_some() || self.retrying
@@ -394,7 +401,11 @@ impl Narration {
     }
     fn waiting_to_play_for(&self, chapter: &str) -> bool {
         self.wants_play
-            && ((self.retrying && self.playback_context.as_ref().is_some_and(|(id, _)| id == chapter))
+            && ((self.retrying
+                && self
+                    .playback_context
+                    .as_ref()
+                    .is_some_and(|(id, _)| id == chapter))
                 || self.pending.as_ref().is_some_and(|(id, _)| id == chapter))
     }
     fn run(&self, ctx: &egui::Context, job: impl platform::Task<Output = Event>) {
@@ -477,23 +488,42 @@ impl Narration {
                 )
             });
         }
-        if self.recordings_checked.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
+        if self
+            .recordings_checked
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+        {
             self.recordings_checked = Some(Instant::now());
-            self.run(ctx,async {
+            self.run(ctx, async {
                 let load = async {
                     let response = platform::http_client(Duration::from_secs(15))?
-                        .get(format!("{}/api/recordings",account::origin())).send().await?.error_for_status()?;
-                    Ok::<_,anyhow::Error>(response.json::<Vec<PublishedRecording>>().await?)
+                        .get(format!("{}/api/recordings", account::origin()))
+                        .send()
+                        .await?
+                        .error_for_status()?;
+                    Ok::<_, anyhow::Error>(response.json::<Vec<PublishedRecording>>().await?)
                 };
-                match load.await {Ok(records)=>Event::Recordings(records), Err(_)=>Event::RecordingsUnavailable}
+                match load.await {
+                    Ok(records) => Event::Recordings(records),
+                    Err(_) => Event::RecordingsUnavailable,
+                }
             });
         }
         let mut output = None;
         while let Ok((generation, event)) = self.rx.try_recv() {
             if let Event::Recordings(records) = event {
-                self.recordings = records.into_iter().filter(|r| r.total>0 && !r.units.is_empty() && r.units.len()<=r.total
-                    && r.units.iter().chain(r.complete.iter()).all(|id|valid_id(id)))
-                    .map(|r|((r.chapter.clone(),r.version.clone()),r)).collect();
+                self.recordings = records
+                    .into_iter()
+                    .filter(|r| {
+                        r.total > 0
+                            && !r.units.is_empty()
+                            && r.units.len() <= r.total
+                            && r.units
+                                .iter()
+                                .chain(r.complete.iter())
+                                .all(|id| valid_id(id))
+                    })
+                    .map(|r| ((r.chapter.clone(), r.version.clone()), r))
+                    .collect();
                 continue;
             }
             if generation != self.generation {
@@ -680,7 +710,9 @@ impl Narration {
                 })?;
                 // Validate all private addresses before a server build can start.
                 playback_plan_ref(&plan, &chapter, &version)?;
-                plan.saved_only = saved_first && !plan.saved_prefix.is_empty() && plan.completed_chapter.is_none();
+                plan.saved_only = saved_first
+                    && !plan.saved_prefix.is_empty()
+                    && plan.completed_chapter.is_none();
                 let _ = metadata_tx.send((generation, Event::Metadata(plan.units.len())));
                 metadata_context.request_repaint();
                 if plan.completed_chapter.is_none() && !plan.saved_only {
@@ -747,15 +779,27 @@ fn playback_plan_ref(plan: &Plan, chapter: &str, version: &str) -> Result<()> {
             "Invalid narration unit"
         );
     }
-    ensure!(plan.saved_prefix.len() <= plan.units.len(), "Invalid saved narration prefix");
-    ensure!(!plan.saved_only || !plan.saved_prefix.is_empty(), "Invalid saved narration prefix");
+    ensure!(
+        plan.saved_prefix.len() <= plan.units.len(),
+        "Invalid saved narration prefix"
+    );
+    ensure!(
+        !plan.saved_only || !plan.saved_prefix.is_empty(),
+        "Invalid saved narration prefix"
+    );
     for (saved, canonical) in plan.saved_prefix.iter().zip(&plan.units) {
-        ensure!(saved.id == canonical.id && saved.url == format!("/api/narration/saved/{}", saved.id), "Invalid saved narration prefix");
+        ensure!(
+            saved.id == canonical.id && saved.url == format!("/api/narration/saved/{}", saved.id),
+            "Invalid saved narration prefix"
+        );
     }
     for next in &plan.following_chapters {
-        ensure!(!next.chapter_id.is_empty() && valid_id(&next.unit.id)
-            && next.unit.url == format!("/api/narration/chapter/{}", next.unit.id),
-            "Invalid following narration chapter");
+        ensure!(
+            !next.chapter_id.is_empty()
+                && valid_id(&next.unit.id)
+                && next.unit.url == format!("/api/narration/chapter/{}", next.unit.id),
+            "Invalid following narration chapter"
+        );
     }
     if let Some(complete) = &plan.completed_chapter {
         ensure!(
@@ -773,16 +817,24 @@ fn playback_plan(
     credentials: &Credentials,
 ) -> Result<audio::PlaybackPlan> {
     playback_plan_ref(&plan, chapter, version)?;
-    let whole_chapter = plan.completed_chapter.is_some() || !plan.saved_only || plan.saved_prefix.len() == plan.units.len();
+    let whole_chapter = plan.completed_chapter.is_some()
+        || !plan.saved_only
+        || plan.saved_prefix.len() == plan.units.len();
     let units = match plan.completed_chapter {
         Some(complete) => vec![complete],
         None if plan.saved_only => plan.saved_prefix,
         None => plan.units,
     };
-    let following = plan.following_chapters.into_iter().filter(|_| whole_chapter)
-        .map(|next| (next.chapter_id,next.unit));
-    let chapters = units.into_iter().map(|unit| (chapter.to_owned(),unit))
-        .chain(following).map(|(chapter_id,unit)| {
+    let following = plan
+        .following_chapters
+        .into_iter()
+        .filter(|_| whole_chapter)
+        .map(|next| (next.chapter_id, next.unit));
+    let chapters = units
+        .into_iter()
+        .map(|unit| (chapter.to_owned(), unit))
+        .chain(following)
+        .map(|(chapter_id, unit)| {
             Ok(audio::PlaybackChapter {
                 id: chapter_id,
                 title: format!("{} · AI narration", unit.title),
@@ -837,24 +889,48 @@ impl Desktop {
             "modernized"
         }
     }
-    pub(super) fn published_recording(&self, chapter:&str) -> Option<&PublishedRecording> {
-        self.narration.recordings.get(&(chapter.to_owned(), self.narration_version(chapter).to_owned()))
+    pub(super) fn published_recording(&self, chapter: &str) -> Option<&PublishedRecording> {
+        self.narration.recordings.get(&(
+            chapter.to_owned(),
+            self.narration_version(chapter).to_owned(),
+        ))
     }
     pub(super) fn narration_selected(&self, chapter: &str) -> bool {
-        self.narration.enabled && !self.narration.choice(chapter, self.narration_version(chapter))
-            .unwrap_or_else(|| self.state.scripture_translation.audio(&self.library, chapter).is_some() || self.published_recording(chapter).is_some_and(|r| r.complete.is_some()))
+        self.narration.enabled
+            && !self
+                .narration
+                .choice(chapter, self.narration_version(chapter))
+                .unwrap_or_else(|| {
+                    self.state
+                        .scripture_translation
+                        .audio(&self.library, chapter)
+                        .is_some()
+                        || self
+                            .published_recording(chapter)
+                            .is_some_and(|r| r.complete.is_some())
+                })
     }
     pub(super) fn narration_needs_preparation(&self, chapter: &str) -> bool {
-        self.narration.needs_preparation() && self.narration.matches_context(chapter, self.narration_version(chapter))
+        self.narration.needs_preparation()
+            && self
+                .narration
+                .matches_context(chapter, self.narration_version(chapter))
     }
     pub(super) fn narration_status(&self) -> Option<String> {
         if self.narration_selected(&self.active_chapter_id)
-            && self.narration.matches_context(&self.active_chapter_id, self.narration_version(&self.active_chapter_id)) {
+            && self.narration.matches_context(
+                &self.active_chapter_id,
+                self.narration_version(&self.active_chapter_id),
+            )
+        {
             self.narration.status()
-        } else { None }
+        } else {
+            None
+        }
     }
     pub(super) fn audio_available(&self, chapter: &str) -> bool {
-        self.narration_selected(chapter) || self.published_recording(chapter).is_some()
+        self.narration_selected(chapter)
+            || self.published_recording(chapter).is_some()
             || self
                 .state
                 .scripture_translation
@@ -871,7 +947,12 @@ impl Desktop {
             self.audio_control_playing(&self.active_chapter_id),
         ) {
             (true, true) => "Pause AI narration",
-            (true, false) if self.narration.failed && self.audio_chapter.as_deref() == Some(self.active_chapter_id.as_str()) => "Retry chapter audio",
+            (true, false)
+                if self.narration.failed
+                    && self.audio_chapter.as_deref() == Some(self.active_chapter_id.as_str()) =>
+            {
+                "Retry chapter audio"
+            }
             (true, false) => "Play AI narration",
             (false, true) => "Pause audio",
             (false, false) => "Play audio",
@@ -915,7 +996,11 @@ impl Desktop {
         } else {
             self.stop_audio();
         }
-        self.narration.source_choice = Some(SourceChoice { chapter: chapter.clone(), version, recorded });
+        self.narration.source_choice = Some(SourceChoice {
+            chapter: chapter.clone(),
+            version,
+            recorded,
+        });
         self.message.clear();
         if prepare {
             self.play_audio(&chapter);
@@ -987,7 +1072,10 @@ mod tests {
         narration.retrying = true;
         narration.playback_context = Some(("John:3".into(), "web".into()));
         assert!(narration.waiting_to_play_for("John:3"));
-        assert!(!narration.waiting_to_play_for("John:4"), "A retry in another chapter must not turn this chapter's Play into Pause");
+        assert!(
+            !narration.waiting_to_play_for("John:4"),
+            "A retry in another chapter must not turn this chapter's Play into Pause"
+        );
     }
     fn plan() -> Plan {
         let id = "a".repeat(64);
@@ -1010,14 +1098,25 @@ mod tests {
     fn saved_narration_prefix_is_ordered_and_uses_only_read_only_addresses() {
         let mut p = plan();
         let first = &p.units[0];
-        p.saved_prefix = vec![Unit { id: first.id.clone(), url: format!("/api/narration/saved/{}", first.id), title: first.title.clone() }];
+        p.saved_prefix = vec![Unit {
+            id: first.id.clone(),
+            url: format!("/api/narration/saved/{}", first.id),
+            title: first.title.clone(),
+        }];
         p.saved_only = true;
         let saved = playback_plan(p, "anf03:vi.iv.i", "modernized", &credentials()).unwrap();
         assert_eq!(saved.chapters.len(), 1);
-        assert!(saved.chapters[0].audio.url.contains("/api/narration/saved/"));
+        assert!(saved.chapters[0]
+            .audio
+            .url
+            .contains("/api/narration/saved/"));
         assert!(saved.chapters[0].fallback.is_none());
         let mut wrong = plan();
-        wrong.saved_prefix = vec![Unit { id: "b".repeat(64), url: format!("/api/narration/saved/{}", "b".repeat(64)), title: "Wrong position".into() }];
+        wrong.saved_prefix = vec![Unit {
+            id: "b".repeat(64),
+            url: format!("/api/narration/saved/{}", "b".repeat(64)),
+            title: "Wrong position".into(),
+        }];
         wrong.saved_only = true;
         assert!(playback_plan(wrong, "anf03:vi.iv.i", "modernized", &credentials()).is_err());
         let mut generating = plan();

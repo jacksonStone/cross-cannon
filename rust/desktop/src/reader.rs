@@ -232,10 +232,36 @@ impl Desktop {
                         ui.label("Audio source");
                         let ai_selected = self.narration_selected(&focused.chapter_id);
                         let prepare = self.narration_needs_preparation(&focused.chapter_id);
-                        if ui.selectable_label(ai_selected && !prepare,if prepare { "Prepare remaining chapter audio" } else { "AI narration" }).clicked() { self.select_audio_source(false); }
-                        if self.state.scripture_translation.audio(&self.library,&focused.chapter_id).is_some() && ui.selectable_label(!ai_selected,"Recorded audio").clicked() { self.select_audio_source(true); }
+                        if ui
+                            .selectable_label(
+                                ai_selected && !prepare,
+                                if prepare {
+                                    "Prepare remaining chapter audio"
+                                } else {
+                                    "AI narration"
+                                },
+                            )
+                            .clicked()
+                        {
+                            self.select_audio_source(false);
+                        }
+                        if self
+                            .state
+                            .scripture_translation
+                            .audio(&self.library, &focused.chapter_id)
+                            .is_some()
+                            && ui
+                                .selectable_label(!ai_selected, "Recorded audio")
+                                .clicked()
+                        {
+                            self.select_audio_source(true);
+                        }
                     }
-                    if (self.audio_chapter.is_some() || self.narration.has_session()) && ui.button("Stop audio").clicked() { self.stop_audio(); }
+                    if (self.audio_chapter.is_some() || self.narration.has_session())
+                        && ui.button("Stop audio").clicked()
+                    {
+                        self.stop_audio();
+                    }
                     let available = self.audio_available(&focused.chapter_id);
                     if ui
                         .add_enabled_ui(available, |ui| {

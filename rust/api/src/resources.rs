@@ -18,10 +18,45 @@ pub fn router<S: Clone + Send + Sync + 'static>(root: PathBuf) -> Router<S> {
         .route("/scripture-cache/{file}", get(scripture))
         .route("/church-fathers-preview/{file}", get(preview))
         .route("/church-fathers-preview/chapters/{file}", get(chapter))
+        .route(
+            "/christian-classics-text/modernization-patches.json",
+            get(modernization_patches),
+        )
         .route("/christian-classics-text/{file}", get(preview))
         .route("/christian-classics-text/chapters/{file}", get(chapter))
         .route("/cross-canon-sw-release-test.js", get(service_worker_test))
         .with_state(root)
+}
+async fn modernization_patches(
+    State(root): State<PathBuf>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    let gzip = gzip_accepted(&headers);
+    let name = if gzip {
+        "modernization-patches.json.gz"
+    } else {
+        "modernization-patches.json"
+    };
+    let mut response = serve_file(
+        root.join("public/christian-classics-text"),
+        name,
+        JSON,
+        "public, max-age=60",
+        &method,
+        &HeaderMap::new(),
+        None,
+    )
+    .await;
+    response
+        .headers_mut()
+        .insert("vary", "Accept-Encoding".parse().unwrap());
+    if gzip && response.status().is_success() {
+        response
+            .headers_mut()
+            .insert("content-encoding", "gzip".parse().unwrap());
+    }
+    response
 }
 
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
@@ -314,6 +349,73 @@ mod tests {
     use axum::http::Request;
     use http_body_util::BodyExt;
     use tower::ServiceExt;
+    #[tokio::test]
+    async fn modernization_patches_identity_gzip_and_head() {
+        let root = std::env::temp_dir().join(format!("cross-canon-patches-{}", std::process::id()));
+        let dir = root.join("public/christian-classics-text");
+        fs::create_dir_all(&dir).await.unwrap();
+        let body = br#"{"format":2,"catalogVersion":"b2559894c3d5488e","chapters":[]}"#;
+        // Prebuilt gzip of the identity fixture, just like the published bundle.
+        let compressed = [
+            31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 171, 86, 74, 203, 47, 202, 77, 44, 81, 178, 50, 210,
+            81, 74, 78, 44, 73, 204, 201, 79, 15, 75, 45, 42, 206, 204, 207, 83, 178, 82, 74, 50,
+            50, 53, 181, 180, 176, 52, 73, 54, 78, 49, 53, 177, 176, 72, 85, 2, 170, 201, 72, 44,
+            40, 1, 42, 80, 178, 138, 142, 173, 5, 0, 246, 152, 246, 135, 62, 0, 0, 0,
+        ];
+        fs::write(dir.join("modernization-patches.json"), body)
+            .await
+            .unwrap();
+        fs::write(dir.join("modernization-patches.json.gz"), &compressed)
+            .await
+            .unwrap();
+        let app = router::<()>(root.clone());
+        for (method, accept, encoded) in [
+            (Method::GET, "identity", false),
+            (Method::GET, "gzip", true),
+            (Method::GET, "gzip;q=0, identity", false),
+            (Method::HEAD, "gzip", true),
+            (Method::HEAD, "identity", false),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method.clone())
+                        .uri("/christian-classics-text/modernization-patches.json")
+                        .header("accept-encoding", accept)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()["content-type"], JSON);
+            assert_eq!(response.headers()["cache-control"], "public, max-age=60");
+            assert_eq!(response.headers()["vary"], "Accept-Encoding");
+            assert_eq!(response.headers().contains_key("content-encoding"), encoded);
+            if encoded {
+                assert_eq!(response.headers()["content-encoding"], "gzip");
+            }
+            assert_eq!(
+                response.headers()["content-length"],
+                if encoded {
+                    compressed.len()
+                } else {
+                    body.len()
+                }
+                .to_string()
+            );
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            if method == Method::HEAD {
+                assert!(bytes.is_empty());
+            } else if encoded {
+                assert_eq!(bytes.as_ref(), compressed);
+            } else {
+                assert_eq!(bytes.as_ref(), body);
+            }
+        }
+        fs::remove_dir_all(root).await.unwrap();
+    }
     #[tokio::test]
     async fn existing_resource_contracts() {
         let root =
