@@ -6,11 +6,11 @@
   "files": {
     "public/christian-classics-text/books.json": {
       "kind": "catalog-projection",
-      "sha256": "5db88e6ce486b97610e24ba6b4d96a0b6bace10a4ae34774c572a416516ba917"
+      "sha256": "fc4c96385382b2748afd09607ea4efb6588aa8ddd8f047d8e88acbde533031d3"
     },
-    "public/christian-classics-text/chapters/classics_treasury-of-david_Ps.119.5aebb02fc8d97c20.json": {
+    "public/christian-classics-text/chapters/classics_treasury-of-david_Ps.119.d8e5b833d8cc44dd.json": {
       "kind": "exact",
-      "sha256": "5aebb02fc8d97c204b994bf82ff19f533f257bab603f29681a214155cdb1c8c7"
+      "sha256": "d8e5b833d8cc44dd3332e95e5cb5416591c8ddc1c0e91f1778c1d023ff85302c"
     },
     "public/church-fathers-preview/books.json": {
       "kind": "catalog-projection",
