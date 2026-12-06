@@ -408,19 +408,13 @@ impl Desktop {
             .as_ref()
             .and_then(|id| self.library.passage(id))
             .map(|p| &p.reference);
-        let library_locations = [
-            Corpus::Scripture,
-            Corpus::EarlyChristian,
-            Corpus::ChristianClassics,
-        ]
-        .map(|corpus| {
-            self.saved_library_location(corpus).map(|location| {
-                serde_json::json!({
+        let library_locations = [Corpus::Scripture, Corpus::EarlyChristian, Corpus::ChristianClassics]
+            .map(|corpus| {
+                self.saved_library_location(corpus).map(|location| serde_json::json!({
                     "id":location.id, "book":location.book_id, "chapter":location.chapter,
                     "reference":location.reference
-                })
-            })
-        });
+                }))
+            });
         platform::send(
             &serde_json::json!({
                 "visible": true, "book": book.id, "chapter": passage.chapter, "title": format!("{} {}", book.title, passage.chapter),

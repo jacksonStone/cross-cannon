@@ -10,30 +10,14 @@ pub(super) enum Effect {
 }
 
 enum Command {
-    Location {
-        book: String,
-        id: String,
-    },
-    Select {
-        book: String,
-        id: String,
-    },
-    Scripture {
-        source: String,
-        target: String,
-    },
+    Location { book: String, id: String },
+    Select { book: String, id: String },
+    Scripture { source: String, target: String },
     Clear,
-    Extend {
-        book: String,
-        forward: bool,
-    },
+    Extend { book: String, forward: bool },
     Jump,
     OpenPassage(String),
-    OpenChapter {
-        book: String,
-        chapter: u32,
-        verse: u32,
-    },
+    OpenChapter { book: String, chapter: u32, verse: u32 },
     Favorite(String),
     Dialog(Dialog),
     Library,
@@ -98,11 +82,7 @@ impl Command {
             "account" => Self::Dialog(Dialog::Account),
             "downloads" => Self::Dialog(Dialog::Downloads),
             "audio" => Self::Audio,
-            "audio-source" => Self::AudioSource(match event.id.as_str() {
-                "recorded" => true,
-                "ai" => false,
-                _ => return None,
-            }),
+            "audio-source" => Self::AudioSource(match event.id.as_str() { "recorded" => true, "ai" => false, _ => return None }),
             "audio-stop" => Self::AudioStop,
             "original" => Self::Original,
             "browser-status" => Self::BrowserStatus(event.id),
@@ -191,11 +171,7 @@ pub(super) fn apply(app: &mut Desktop, ctx: &egui::Context, event: Event) -> Eff
                 app.open(id);
             }
         }
-        Command::OpenChapter {
-            book,
-            chapter,
-            verse,
-        } => {
+        Command::OpenChapter { book, chapter, verse } => {
             let target = app.library.book(&book).and_then(|book| {
                 let chapter = book.chapters.iter().find(|entry| entry.number == chapter)?;
                 if verse == 0 {
@@ -204,11 +180,7 @@ pub(super) fn apply(app: &mut Desktop, ctx: &egui::Context, event: Event) -> Eff
                 if book.corpus != Corpus::Scripture {
                     return None;
                 }
-                chapter.passage_ids.iter().find(|id| {
-                    app.library
-                        .passage(id)
-                        .is_some_and(|p| (p.verse_start..=p.verse_end).contains(&verse))
-                })
+                chapter.passage_ids.iter().find(|id| app.library.passage(id).is_some_and(|p| (p.verse_start..=p.verse_end).contains(&verse)))
             });
             if let Some(id) = target.cloned() {
                 app.open(id);

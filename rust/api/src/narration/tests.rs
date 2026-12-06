@@ -249,8 +249,8 @@ impl Fixture {
             root: self.root.clone(),
             library: self.library.clone(),
             service: Some(Arc::new(Service {
-                storage: None,
-                published: None,
+            storage: None,
+            published: None,
                 owners: HashSet::from(["owner@example.test".into()]),
                 jobs: jobs::Jobs::open(cache.clone()).unwrap(),
                 cache,

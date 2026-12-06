@@ -45,9 +45,7 @@ pub(super) fn flush() {
                     Command::Play(plan) => serde_json::json!({"action":"play", "plan":plan}),
                     Command::Toggle => serde_json::json!({"action":"toggle"}),
                     Command::Stop => serde_json::json!({"action":"stop"}),
-                    Command::StopForNarrationChapter(chapter) => {
-                        serde_json::json!({"action":"stopForNarrationChapter","chapter":chapter})
-                    }
+                    Command::StopForNarrationChapter(chapter) => serde_json::json!({"action":"stopForNarrationChapter","chapter":chapter}),
                 };
                 browser::audio_command(&json.to_string());
             }

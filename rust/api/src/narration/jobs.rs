@@ -242,17 +242,10 @@ impl Jobs {
         cancelled: &Arc<AtomicBool>,
     ) -> Result<(), Failure> {
         let service = state.service.as_ref().ok_or_else(Failure::unavailable)?;
-        let work = &state
-            .library
-            .chapter(&r.chapter)
-            .ok_or_else(Failure::missing)?
-            .0
-            .title;
-        let publish_index = |record: &Record, count, complete| {
-            if let Some(index) = &service.published {
-                index.save(work, record, count, complete)?;
-            }
-            Ok::<(), Failure>(())
+        let work = &state.library.chapter(&r.chapter).ok_or_else(Failure::missing)?.0.title;
+        let publish_index = |record: &Record,count,complete| {
+            if let Some(index) = &service.published {index.save(work,record,count,complete)?;}
+            Ok::<(),Failure>(())
         };
         let mut pcm = 0u64;
         // Retained units after a gap also need a copy in the final file. Count
@@ -321,9 +314,9 @@ impl Jobs {
             pcm = pcm
                 .checked_add(meta.pcm_bytes)
                 .ok_or_else(Failure::capacity)?;
-            state.publish_audio(&r.chapter, &path).await?;
+            state.publish_audio(&r.chapter,&path).await?;
             paths.push(path);
-            publish_index(r, index + 1, false)?;
+            publish_index(r,index+1,false)?;
             if missing {
                 r.completed += 1;
                 self.put(r)?;
@@ -342,8 +335,8 @@ impl Jobs {
             let existing =
                 chapter_audio::inspect_part(&destination).map_err(|_| Failure::unavailable())?;
             if existing.pcm_bytes == pcm {
-                state.publish_audio(&r.chapter, &destination).await?;
-                publish_index(r, r.units.len(), true)?;
+                state.publish_audio(&r.chapter,&destination).await?;
+                publish_index(r,r.units.len(),true)?;
                 return Ok(());
             }
             return Err(Failure::unavailable());
@@ -360,8 +353,8 @@ impl Jobs {
         })
         .await
         .map_err(|_| Failure::unavailable())??;
-        state.publish_audio(&r.chapter, &assembled).await?;
-        publish_index(r, r.units.len(), true)?;
+        state.publish_audio(&r.chapter,&assembled).await?;
+        publish_index(r,r.units.len(),true)?;
         Ok(())
     }
     pub async fn managed_clip(&self, id: &str) -> Result<Option<Arc<Vec<u8>>>, Failure> {

@@ -52,9 +52,7 @@ impl Desktop {
         if self.state.scripture_translation == translation {
             return;
         }
-        if self.narration.has_session() {
-            self.stop_audio();
-        }
+        if self.narration.has_session() { self.stop_audio(); }
         self.state.scripture_translation = translation;
         self.scroll_target = Some(self.state.location_passage_id.clone());
         self.account.persist_now = true;
@@ -76,35 +74,19 @@ impl Desktop {
     pub(super) fn play_audio(&mut self, chapter_id: &str) {
         if self.narration_selected(chapter_id) {
             let version = self.narration_version(chapter_id);
-            if self.audio_chapter.as_deref() == Some(chapter_id)
-                && !self.narration.waiting()
-                && self.narration.active
-            {
+            if self.audio_chapter.as_deref() == Some(chapter_id) && !self.narration.waiting() && self.narration.active {
                 if self.playing || self.audio_loading || !self.narration.retry_build() {
                     let _ = self.audio_tx.send(audio::Command::Toggle);
                 }
                 return;
             }
-            if self
-                .audio_chapter
-                .as_deref()
-                .is_some_and(|id| id != chapter_id)
-            {
-                self.stop_audio_for_narration_chapter(chapter_id);
-            }
-            if let Some(plan) = self.narration.play(chapter_id, version) {
-                self.narration.active = true;
-                self.audio_private = true;
-                self.audio_loading = true;
+            if self.audio_chapter.as_deref().is_some_and(|id| id != chapter_id) { self.stop_audio_for_narration_chapter(chapter_id); }
+            if let Some(plan) = self.narration.play(chapter_id,version) {
+                self.narration.active = true; self.audio_private = true; self.audio_loading = true;
                 let _ = self.audio_tx.send(audio::Command::Play(plan));
             }
             self.audio_chapter = Some(chapter_id.into());
-            self.message = if self.narration.waiting_to_play() {
-                "Preparing chapter audio…"
-            } else {
-                "AI narration paused"
-            }
-            .into();
+            self.message = if self.narration.waiting_to_play() { "Preparing chapter audio…" } else { "AI narration paused" }.into();
             return;
         }
         if self.audio_private || self.narration.has_session() {
@@ -119,59 +101,29 @@ impl Desktop {
             let mut chapters = Vec::new();
             let mut start_index = None;
             for chapter in &book.chapters {
-                if chapter.id == chapter_id {
-                    start_index = Some(chapters.len());
-                }
-                let title = format!("{} {}", book.title, chapter.number);
-                if let Some(mut audio) = translation.audio(&self.library, &chapter.id) {
-                    let fallback = translation
-                        .fallback(&self.library, &chapter.id)
-                        .filter(|f| f.url != audio.url)
-                        .map(|mut f| {
-                            f.url = sources.resolve(&f.url);
-                            f
-                        });
+                if chapter.id == chapter_id { start_index = Some(chapters.len()); }
+                let title = format!("{} {}",book.title,chapter.number);
+                if let Some(mut audio) = translation.audio(&self.library,&chapter.id) {
+                    let fallback = translation.fallback(&self.library,&chapter.id)
+                        .filter(|f| f.url != audio.url).map(|mut f| { f.url = sources.resolve(&f.url); f });
                     audio.url = sources.resolve(&audio.url);
-                    chapters.push(audio::PlaybackChapter {
-                        id: chapter.id.clone(),
-                        title,
-                        audio,
-                        fallback,
-                    });
+                    chapters.push(audio::PlaybackChapter {id:chapter.id.clone(),title,audio,fallback});
                 } else if let Some(saved) = self.published_recording(&chapter.id) {
-                    let files = saved
-                        .complete
-                        .as_ref()
-                        .map(std::slice::from_ref)
-                        .unwrap_or(&saved.units);
+                    let files = saved.complete.as_ref().map(std::slice::from_ref).unwrap_or(&saved.units);
                     for id in files {
-                        chapters.push(audio::PlaybackChapter {
-                            id: chapter.id.clone(),
-                            title: title.clone(),
-                            audio: cross_canon_core::AudioLocation {
-                                url: sources.resolve(&format!("/api/recordings/{id}")),
-                                start_seconds: 0.0,
-                                end_seconds: None,
-                            },
-                            fallback: None,
-                        });
+                        chapters.push(audio::PlaybackChapter {id:chapter.id.clone(),title:title.clone(),
+                            audio:cross_canon_core::AudioLocation {url:sources.resolve(&format!("/api/recordings/{id}")),start_seconds:0.0,end_seconds:None},fallback:None});
                     }
                     if saved.units.len() < saved.total {
-                        if start_index.is_some() {
-                            break;
-                        }
+                        if start_index.is_some() {break;}
                         chapters.clear();
                     }
                 } else {
-                    if start_index.is_some() {
-                        break;
-                    }
+                    if start_index.is_some() {break;}
                     chapters.clear();
                 }
             }
-            let Some(index) = start_index.filter(|i| *i < chapters.len()) else {
-                return;
-            };
+            let Some(index) = start_index.filter(|i| *i<chapters.len()) else {return;};
             let _ = self
                 .audio_tx
                 .send(audio::Command::Play(audio::PlaybackPlan {

@@ -86,7 +86,9 @@ impl Translation {
         chapter_id: &str,
     ) -> Option<cross_canon_core::AudioLocation> {
         let (book, _) = library.chapter(chapter_id)?;
-        if self == Self::Msb && book.corpus == Corpus::Scripture {
+        if self == Self::Msb
+            && book.corpus == Corpus::Scripture
+        {
             return None;
         }
         library.original_audio(chapter_id)
