@@ -19,6 +19,8 @@ enum Command {
     OpenPassage(String),
     OpenChapter { book: String, chapter: u32, verse: u32 },
     Favorite(String),
+    #[cfg(any(target_arch = "wasm32", test))]
+    Plan(bridge::Action),
     Dialog(Dialog),
     Library,
     Audio,
@@ -76,6 +78,8 @@ impl Command {
                 verse: event.value.to_string().parse().ok()?,
             },
             "favorite-work" => Self::Favorite(event.book),
+            #[cfg(any(target_arch = "wasm32", test))]
+            "bridge-plan" => Self::Plan(serde_json::from_str(&event.id).ok()?),
             "search" => Self::Dialog(Dialog::Search),
             "settings" => Self::Dialog(Dialog::Settings),
             "library" => Self::Library,
@@ -186,6 +190,8 @@ pub(super) fn apply(app: &mut Desktop, ctx: &egui::Context, event: Event) -> Eff
                 app.open(id);
             }
         }
+        #[cfg(any(target_arch = "wasm32", test))]
+        Command::Plan(action) => app.plan_action(action),
         Command::Favorite(book) => {
             app.toggle_favorite(&book);
             app.account.persist_now = true;

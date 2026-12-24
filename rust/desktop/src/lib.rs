@@ -5,6 +5,7 @@ mod audio;
 #[path = "platform/browser_audio.rs"]
 mod audio;
 mod author_picker;
+mod bridge;
 #[cfg(target_arch = "wasm32")]
 mod browser;
 #[cfg(target_arch = "wasm32")]
@@ -138,6 +139,7 @@ struct Desktop {
     library: Arc<Library>,
     reading_text: Arc<reading_translation::ReadingText>,
     catalog: Arc<catalog::Catalog>,
+    bridge: bridge::Session,
     library_about: bool,
     commentary: Option<commentary::Selection>,
     state: ReaderState,
@@ -289,6 +291,7 @@ impl Desktop {
             library,
             reading_text,
             catalog,
+            bridge: Default::default(),
             library_about: false,
             commentary: None,
             state: state.clone(),
@@ -439,6 +442,7 @@ impl Desktop {
             self.results.clear();
         }
         self.active_chapter_id = passage.chapter_id.clone();
+        self.plan_jump(&id);
         self.remember_location(id.clone());
         self.scroll_target = Some(id);
         self.selected = None;
@@ -613,6 +617,9 @@ impl Desktop {
             .as_ref()
             .map(|u| format!("user:{}", u.id))
             .unwrap_or_else(|| "guest".into());
+        if owner != self.study.owner {
+            self.close_plan();
+        }
         if self
             .study
             .tick(ctx, owner, self.account.study_credentials())

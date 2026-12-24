@@ -42,6 +42,8 @@ pub(super) struct Entry {
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub(super) struct Saved {
     profiles: BTreeMap<String, Profile>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    bridge_2027: BTreeMap<String, bridge::Progress>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -181,6 +183,15 @@ impl Study {
                 }
             }
         }
+    }
+    // Private plan data shares the local checkpoint, never the study sync payload.
+    pub fn plan(&self) -> &bridge::Progress {
+        static EMPTY: LazyLock<bridge::Progress> = LazyLock::new(Default::default);
+        self.saved.bridge_2027.get(&self.owner).unwrap_or(&EMPTY)
+    }
+    pub fn edit_plan(&mut self) -> &mut bridge::Progress {
+        self.changed();
+        self.saved.bridge_2027.entry(self.owner.clone()).or_default()
     }
     pub fn profile(&self) -> &Profile {
         static EMPTY: LazyLock<Profile> = LazyLock::new(Profile::new);

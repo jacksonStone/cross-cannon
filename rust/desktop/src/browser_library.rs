@@ -102,12 +102,17 @@ pub(super) fn request(library: &Library, chapters: impl IntoIterator<Item = Stri
         });
     }
 }
-pub(super) fn defer(library: &Library, id: &str, history: bool) -> bool {
-    // A later action supersedes an outstanding navigation, including when its
-    // destination is already loaded. A late fetch must never pull the user back.
-    if NAVIGATION.with(|slot| slot.borrow_mut().take()).is_some() {
+pub(super) fn cancel_navigation(target: Option<&str>) {
+    let canceled = NAVIGATION.with(|slot| {
+        slot.borrow_mut().take_if(|(id, _)| target.is_none_or(|t| t == id))
+    });
+    if canceled.is_some() {
         status("");
     }
+}
+pub(super) fn defer(library: &Library, id: &str, history: bool) -> bool {
+    // A later action supersedes an outstanding navigation, even when already loaded.
+    cancel_navigation(None);
     let Some(p) = library.passage(id) else {
         return false;
     };
@@ -170,6 +175,7 @@ pub(super) fn tick(app: &mut Desktop, ctx: &egui::Context) {
                 status(&error);
                 app.message = error;
                 NAVIGATION.with(|s| s.borrow_mut().take());
+                app.cancel_plan_load();
                 COMMENTARY.with(|s| s.borrow_mut().take());
             }
         }

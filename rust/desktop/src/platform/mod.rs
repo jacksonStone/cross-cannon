@@ -106,6 +106,27 @@ pub(crate) fn epoch_millis() -> u64 {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn local_date() -> chrono::NaiveDate {
+    let now = epoch_millis() / 1000;
+    #[cfg(unix)]
+    {
+        let seconds = now as libc::time_t;
+        let mut local = std::mem::MaybeUninit::uninit();
+        // SAFETY: localtime_r writes a complete tm to our buffer on success.
+        unsafe {
+            if !libc::localtime_r(&seconds, local.as_mut_ptr()).is_null() {
+                let t = local.assume_init();
+                return chrono::NaiveDate::from_yo_opt(t.tm_year + 1900, t.tm_yday as u32 + 1)
+                    .expect("local calendar date");
+            }
+        }
+    }
+    chrono::DateTime::from_timestamp(now as i64, 0)
+        .expect("UTC date")
+        .date_naive()
+}
+
 pub(crate) fn random_bytes(bytes: &mut [u8]) -> Result<()> {
     #[cfg(not(target_arch = "wasm32"))]
     {

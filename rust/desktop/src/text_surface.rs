@@ -305,6 +305,8 @@ impl Desktop {
             }
             return false;
         }
+        #[cfg(target_arch = "wasm32")]
+        let plan = self.plan_snapshot();
         let passage = self.current_passage().clone();
         let book = self.library.book(&passage.book_id).unwrap();
         let sequence = reader::sequence_key(book, self.state.canon);
@@ -415,8 +417,7 @@ impl Desktop {
                     "reference":location.reference
                 }))
             });
-        platform::send(
-            &serde_json::json!({
+        let snapshot = serde_json::json!({
                 "visible": true, "book": book.id, "chapter": passage.chapter, "title": format!("{} {}", book.title, passage.chapter),
                 "collection": collection_name(book.corpus), "scripture": book.corpus == Corpus::Scripture,
                 "chapters": chapters, "jump": jump, "location": self.state.location_passage_id,
@@ -444,9 +445,16 @@ impl Desktop {
                 "next": self.text_surface.window.end < reading_chapters.len(),
                 "status": self.reader_status(),
                 "narrationStatus": self.narration_status(),
-            }),
-            false,
-        );
+            });
+        #[cfg(target_arch = "wasm32")]
+        let snapshot = {
+            let mut snapshot = snapshot;
+            if let Some(plan) = plan {
+                snapshot["bridgePlan"] = plan;
+            }
+            snapshot
+        };
+        platform::send(&snapshot, false);
         self.text_surface.visible = true;
         // Keep the underlying Metal surface in the same theme without laying
         // out the same Scripture a second time behind UIKit.

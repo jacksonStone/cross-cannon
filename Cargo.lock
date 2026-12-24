@@ -967,6 +967,7 @@ dependencies = [
  "eframe",
  "image",
  "js-sys",
+ "libc",
  "pulldown-cmark",
  "reqwest",
  "rodio",

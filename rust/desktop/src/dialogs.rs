@@ -376,6 +376,10 @@ impl Desktop {
     }
 
     pub(super) fn library_dialog(&mut self, ui: &mut egui::Ui, suppress_click: bool) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.native_plan(ui, suppress_click) {
+            return;
+        }
         let library = self.library.clone();
         let p = self.state.theme.palette();
         let compact = Self::compact(ui.ctx());

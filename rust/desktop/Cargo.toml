@@ -31,6 +31,9 @@ webbrowser = "1.2"
 [target.'cfg(target_os = "ios")'.dependencies]
 eframe = { version = "=0.31.1", path = "vendor/eframe", default-features = false, features = ["wgpu", "accesskit"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [build-dependencies]
 cc = "1"
 

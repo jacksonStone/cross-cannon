@@ -151,6 +151,7 @@ impl Desktop {
             Corpus::EarlyChristian => self.state.fathers_location = id.clone(),
             Corpus::ChristianClassics => self.state.classics_location = id.clone(),
         }
+        self.plan_bookmark(&id);
         self.state.location_passage_id = id;
     }
 
