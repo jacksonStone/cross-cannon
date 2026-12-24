@@ -43,7 +43,7 @@ impl Desktop {
         ui.label("2027 BIBLE READING PLAN");
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(day > 1, egui::Button::new("‹ Week"))
+                .add_enabled(*span.start() > 1, egui::Button::new("‹ Week"))
                 .clicked()
                 && !suppress
             {
@@ -51,7 +51,7 @@ impl Desktop {
             }
             ui.strong(date(day).format("%b %-d").to_string());
             if ui
-                .add_enabled(day < LAST, egui::Button::new("Week ›"))
+                .add_enabled(*span.end() < LAST, egui::Button::new("Week ›"))
                 .clicked()
                 && !suppress
             {
@@ -71,7 +71,18 @@ impl Desktop {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.;
             let w = (ui.available_width() - 12.) / 7.;
-            for n in span {
+            let first = date(*span.start());
+            let sunday = first - chrono::Days::new(first.weekday().num_days_from_sunday().into());
+            for offset in 0..7 {
+                let slot = sunday + chrono::Days::new(offset);
+                if slot.year() != YEAR {
+                    ui.add_sized(
+                        [w, 46.],
+                        egui::Label::new(slot.format("%a\n–").to_string()).selectable(false),
+                    );
+                    continue;
+                }
+                let n = slot.ordinal() as u16;
                 let label = format!(
                     "{}\n{}",
                     date(n).format("%a"),

@@ -111,7 +111,7 @@ fn date(day: u16) -> NaiveDate {
     NaiveDate::from_yo_opt(YEAR, day.into()).unwrap()
 }
 fn week(day: u16) -> std::ops::RangeInclusive<u16> {
-    let offset = date(day).weekday().num_days_from_monday() as u16;
+    let offset = date(day).weekday().num_days_from_sunday() as u16;
     day.saturating_sub(offset).max(1)..=(day + 6 - offset).min(LAST)
 }
 impl Progress {
@@ -284,7 +284,9 @@ impl Desktop {
             return Some(serde_json::json!({"loading":true}));
         }
         let progress = self.study.plan();
-        let days = week(day)
+        let span = week(day);
+        let next_sunday = span.end() + 1;
+        let days = span
             .map(|n| {
                 serde_json::json!({
                     "day":n,"full":progress.full(n),
@@ -298,6 +300,9 @@ impl Desktop {
         let active = self.bridge.active.map(|i| &readings(day)[i]);
         Some(serde_json::json!({
             "day":day,"week":days,"active":self.bridge.active,"next":progress.next(day),
+            "nextSunday":readings(next_sunday).first().map(|r| serde_json::json!({
+                "day":next_sunday,"title":r.label
+            })),
             "reward":self.bridge.reward,"note":progress.note(day),
             "excerpt":active.and_then(|r|r.excerpt(self)),
             "end":active.filter(|r|r.verses.is_none()).and_then(|r|library_chapter(&self.library,r.book,r.chapters.1)?.passage_ids.last()),
@@ -309,6 +314,23 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bridge_plan_weeks_run_sunday_through_saturday_within_2027() {
+        assert_eq!(week(1), 1..=2);
+        assert_eq!(week(3), 3..=9);
+        assert_eq!(week(9), 3..=9);
+        assert_eq!(week(10), 10..=16);
+        assert_eq!(week(365), 360..=365);
+        for day in 1..=LAST {
+            let span = week(day);
+            assert!(span.contains(&day));
+            let (first, last) = span.into_inner();
+            assert!(first == 1 || date(first).weekday() == chrono::Weekday::Sun);
+            assert!(last == LAST || date(last).weekday() == chrono::Weekday::Sat);
+            assert!(last - first < 7);
+        }
+    }
 
     #[test]
     fn bridge_plan_matches_calendar_and_both_reader_translations() {
@@ -348,9 +370,6 @@ mod tests {
             }
         }
         assert_eq!(sundays, 52);
-        assert_eq!(week(1), 1..=3);
-        assert_eq!(week(9), 4..=10);
-        assert_eq!(week(365), 361..=365);
         assert_eq!(readings(176).last().unwrap().label, "Proverbs 1:1–6");
         assert_eq!(readings(365).last().unwrap().label, "Proverbs 31:23–31");
 
